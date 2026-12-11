@@ -5,6 +5,8 @@ edition = "2024"
 
 [dependencies]
 flate2 = "1.1.11"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_yaml_ng = "0.10.0"
 tar = "0.4.46"
 thiserror = "2.0.21"
 
