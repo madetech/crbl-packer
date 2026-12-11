@@ -1,0 +1,5 @@
+{"hostname":"web01","sourcetype":"fw"}
+{"hostname":"db01","sourcetype":"fw"}
+{"hostname":"unknown","sourcetype":"fw"}
+{"sourcetype":"fw"}
+{"hostname":"web01","sourcetype":"direct"}

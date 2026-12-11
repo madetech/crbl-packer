@@ -1,0 +1,5 @@
+{"hostname":"web01","sourcetype":"fw","mid":true,"normalized":true,"owner":"team-a","env":"prod"}
+{"hostname":"db01","sourcetype":"fw","mid":true,"normalized":true,"owner":"team-b","env":"prod"}
+{"hostname":"unknown","sourcetype":"fw","mid":true,"normalized":true,"env":"prod"}
+{"sourcetype":"fw","mid":true,"normalized":true,"env":"prod"}
+{"hostname":"web01","sourcetype":"direct","mid":true,"normalized":true,"owner":"team-a","env":"prod"}

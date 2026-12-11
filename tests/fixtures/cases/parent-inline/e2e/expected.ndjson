@@ -1,0 +1,5 @@
+{"hostname":"web01","sourcetype":"fw","stage":"parent","normalized":true,"owner":"team-a","env":"prod","owner_parent":"team-a"}
+{"hostname":"db01","sourcetype":"fw","stage":"parent","normalized":true,"owner":"team-b","env":"prod","owner_parent":"team-b"}
+{"hostname":"unknown","sourcetype":"fw","stage":"parent","normalized":true,"env":"prod"}
+{"sourcetype":"fw","stage":"parent"}
+{"hostname":"web01","sourcetype":"direct","env":"prod"}
