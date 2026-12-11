@@ -1,0 +1,106 @@
+# crbl-packer
+
+Cribl packs cannot depend on other packs. `crbl-packer` is a preprocessor: a pack *source* declares
+the packs it reuses, and the tool builds one flat, importable `.crbl` with the dependencies
+vendored in, namespaced, and wired up. Builds are deterministic (same inputs, byte-identical
+`.crbl`). Dependencies are local paths: a source directory or a `.crbl` file.
+
+## Manifest
+
+Put `crbl-packer.yml` at the root of the pack source:
+
+```yaml
+deps:
+  common:
+    path: ../common-pack      # directory or .crbl, relative to this file
+```
+
+Aliases are lowercase letters, digits, `-` and single `_` (no `__`). Everything from a dependency
+is vendored with its names prefixed `<alias>__`, so `normalize` in `common` becomes
+`common__normalize`. Dependencies may have their own manifests (nested prefixes).
+
+## Referencing a dependency
+
+**Chain** - in a parent pipeline:
+
+```yaml
+- id: chain
+  conf:
+    processor: "@common/normalize"
+```
+
+becomes `processor: common__normalize`. Only `@alias/...` values are touched.
+
+**Inline** - the `@include` placeholder function:
+
+```yaml
+- id: "@include"
+  filter: sourcetype=='fw'
+  conf:
+    from: common
+    pipeline: normalize
+```
+
+is replaced in place by the functions of `common__normalize`. A non-trivial placeholder filter is
+evaluated once into a `__crblpacker_inc_<n>` field; a disabled placeholder is dropped.
+
+**Lookup** - in a parent Lookup function:
+
+```yaml
+- id: lookup
+  conf:
+    file: "@common/hosts.csv"
+```
+
+becomes `file: common__hosts.csv`, checked against the vendored lookups.
+
+Chain and `@include` also work in `route.yml`'s `pipeline` field (chain form). References to a
+dependency's vars, parsers, regexes or schemas, and anything inside JS expressions, are not
+rewritten in v1.
+
+## CLI
+
+```
+crbl-packer build <SRC> -o <OUT> [--out-dir <DIR>] [--deny-warnings]
+crbl-packer check <SRC> [--deny-warnings]
+```
+
+- `build` writes `<OUT>` atomically and prints `wrote <OUT>`. `--out-dir` also writes the expanded
+  pack tree into `<DIR>` (existing files there are left alone).
+- `check` validates and writes nothing.
+- Diagnostics go to stderr, one per line, sorted. Exit 0 on success; exit 1 on any error, on an IO
+  error, or on a warning with `--deny-warnings`; exit 2 on bad usage. Nothing is written unless the
+  exit code is 0, and an existing `<OUT>` is left untouched on failure.
+
+## Diagnostic codes
+
+| Code | Severity | Meaning |
+|---|---|---|
+| `manifest-invalid` | error | `crbl-packer.yml` fails to parse or has unknown keys |
+| `invalid-alias` | error | alias breaks the naming rules |
+| `dep-not-found` | error | dependency path does not exist |
+| `dep-invalid` | error | dependency is not a readable pack dir or `.crbl` |
+| `dep-cycle` | error | dependencies form a cycle |
+| `unknown-alias` | error | `@alias/...` names an alias not in the manifest |
+| `unknown-pipeline` | error | referenced pipeline does not exist in the dependency |
+| `unknown-lookup` | error | referenced lookup does not exist in the dependency |
+| `malformed-ref` | error | reference or `@include` config is malformed |
+| `collision` | error | a vendored name collides with an existing name |
+| `include-final` | error | an `@include` placeholder has `final: true` |
+| `leftover-ref` | error | an unresolved `@` reference or `@include` was left in the output |
+| `yaml-invalid` | error | a YAML file failed to parse |
+| `unrewritten-name` | warning | a vendored name appears in a string that was not rewritten |
+| `unknown-dep-file` | warning | a dependency file of an unknown kind was not copied |
+
+Diagnostics print as `error[code] file: message` or `warning[code] file: message`.
+
+## Development
+
+```
+cargo test                      # unit, integration (golden trees) and CLI tests
+cargo test --features e2e       # also imports built packs into a real Cribl (needs Docker)
+cargo clippy --all-targets -- -D warnings
+```
+
+The Cribl image used by the e2e tests is pinned in `tests/e2e/CRIBL_IMAGE`. The format
+assumptions the tool relies on are in `docs/cribl-format-notes.md`.

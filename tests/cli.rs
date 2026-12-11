@@ -1,0 +1,151 @@
+use assert_cmd::Command;
+use crbl_packer::tree::PackTree;
+use predicates::prelude::*;
+use std::fs;
+use std::path::Path;
+
+fn write(dir: &Path, rel: &str, body: &str) {
+    let p = dir.join(rel);
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(p, body).unwrap();
+}
+
+const CHAIN: &str = "output: default\nfunctions:\n  - id: chain\n    filter: 'true'\n    conf:\n      processor: \"@leaf/normalize\"\n";
+const PLAIN: &str = "output: default\nfunctions:\n  - id: eval\n    filter: 'true'\n    conf:\n      add:\n        - name: x\n          value: '1'\n";
+
+fn leaf(dir: &Path, normalize: &str) {
+    write(dir, "default/pipelines/normalize/conf.yml", normalize);
+    write(dir, "data/lookups/hosts.csv", "a,b\n1,2\n");
+    write(dir, "data/lookups/hosts.yml", "id: hosts.csv\n");
+}
+
+/// Returns (tempdir, parent src dir).
+fn fixture(parent_conf: &str, leaf_conf: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let t = tempfile::tempdir().unwrap();
+    let leaf_dir = t.path().join("leaf");
+    leaf(&leaf_dir, leaf_conf);
+    let parent = t.path().join("parent");
+    write(
+        &parent,
+        "crbl-packer.yml",
+        &format!("deps:\n  leaf:\n    path: {}\n", leaf_dir.display()),
+    );
+    write(&parent, "default/pipelines/main/conf.yml", parent_conf);
+    (t, parent)
+}
+
+fn bin() -> Command {
+    Command::cargo_bin("crbl-packer").unwrap()
+}
+
+#[test]
+fn build_writes_crbl() {
+    let (t, parent) = fixture(CHAIN, PLAIN);
+    let out = t.path().join("out.crbl");
+    bin()
+        .arg("build")
+        .arg(&parent)
+        .arg("-o")
+        .arg(&out)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("wrote"));
+    assert!(out.exists());
+    PackTree::from_crbl(&out).unwrap();
+}
+
+#[test]
+fn build_out_dir_writes_tree() {
+    let (t, parent) = fixture(CHAIN, PLAIN);
+    let out = t.path().join("out.crbl");
+    let dir = t.path().join("expanded");
+    bin()
+        .arg("build")
+        .arg(&parent)
+        .arg("-o")
+        .arg(&out)
+        .arg("--out-dir")
+        .arg(&dir)
+        .assert()
+        .success();
+    assert!(
+        dir.join("default/pipelines/leaf__normalize/conf.yml")
+            .exists()
+    );
+}
+
+#[test]
+fn check_writes_nothing() {
+    let (t, parent) = fixture(CHAIN, PLAIN);
+    let before = fs::read_dir(t.path()).unwrap().count();
+    bin()
+        .arg("check")
+        .arg(&parent)
+        .assert()
+        .success()
+        .stdout(predicate::str::is_empty());
+    assert_eq!(fs::read_dir(t.path()).unwrap().count(), before);
+}
+
+#[test]
+fn errors_exit_1_and_list_all() {
+    let bad = "output: default\nfunctions:\n  - id: chain\n    filter: 'true'\n    conf:\n      processor: \"@nope/x\"\n  - id: chain\n    filter: 'true'\n    conf:\n      processor: \"@leaf/missing\"\n";
+    let (t, parent) = fixture(bad, PLAIN);
+    let out = t.path().join("out.crbl");
+    let assert = bin()
+        .arg("build")
+        .arg(&parent)
+        .arg("-o")
+        .arg(&out)
+        .assert()
+        .code(1);
+    let stderr = String::from_utf8(assert.get_output().stderr.clone()).unwrap();
+    assert_eq!(
+        stderr.lines().filter(|l| l.starts_with("error[")).count(),
+        2,
+        "{stderr}"
+    );
+    assert!(!out.exists());
+}
+
+#[test]
+fn failed_build_keeps_existing_output() {
+    let bad = "output: default\nfunctions:\n  - id: chain\n    filter: 'true'\n    conf:\n      processor: \"@nope/x\"\n";
+    let (t, parent) = fixture(bad, PLAIN);
+    let out = t.path().join("out.crbl");
+    fs::write(&out, "OLD").unwrap();
+    bin()
+        .arg("build")
+        .arg(&parent)
+        .arg("-o")
+        .arg(&out)
+        .assert()
+        .code(1);
+    assert_eq!(fs::read_to_string(&out).unwrap(), "OLD");
+}
+
+#[test]
+fn deny_warnings() {
+    let warn_leaf = "output: default\nfunctions:\n  - id: eval\n    filter: 'true'\n    conf:\n      add:\n        - name: f\n          value: \"'hosts.csv'\"\n";
+    let (t, parent) = fixture(CHAIN, warn_leaf);
+    let out = t.path().join("out.crbl");
+    bin()
+        .arg("build")
+        .arg(&parent)
+        .arg("-o")
+        .arg(&out)
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("warning[unrewritten-name]"));
+    fs::remove_file(&out).unwrap();
+    bin()
+        .arg("build")
+        .arg(&parent)
+        .arg("-o")
+        .arg(&out)
+        .arg("--deny-warnings")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("warning[unrewritten-name]"));
+    assert!(!out.exists());
+}
