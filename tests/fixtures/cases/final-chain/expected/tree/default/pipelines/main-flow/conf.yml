@@ -1,0 +1,25 @@
+output: default
+streamtags: []
+asyncFuncTimeout: 1000
+functions:
+- id: eval
+  filter: 'true'
+  disabled: false
+  conf:
+    add:
+    - disabled: false
+      name: stage
+      value: '''parent'''
+- id: chain
+  filter: kind=='a'
+  disabled: false
+  conf:
+    processor: fin-dep__classify
+- id: eval
+  filter: 'true'
+  disabled: false
+  conf:
+    add:
+    - disabled: false
+      name: after
+      value: 'true'

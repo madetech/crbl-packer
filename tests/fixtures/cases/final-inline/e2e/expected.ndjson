@@ -1,0 +1,5 @@
+{"n":1,"kind":"b","level":"stop","stage":"parent","classified":true,"stopped":true}
+{"n":2,"kind":"b","level":"go","stage":"parent","classified":true,"continued":true,"after":true}
+{"n":3,"kind":"c","level":"stop","stage":"parent","after":true}
+{"n":4,"kind":"b","stage":"parent","classified":true,"continued":true,"after":true}
+{"n":5,"kind":"b","level":"stop","stage":"parent","after":true}

@@ -1,0 +1,74 @@
+output: default
+streamtags: []
+asyncFuncTimeout: 1000
+functions:
+- id: eval
+  filter: 'true'
+  disabled: false
+  conf:
+    add:
+    - disabled: false
+      name: stage
+      value: '''parent'''
+- id: eval
+  filter: 'true'
+  conf:
+    add:
+    - name: '''__crblpacker_inc_main-flow__0'''
+      value: |-
+        !!(
+        kind=='a'
+        )
+- id: eval
+  filter: |-
+    __e['__crblpacker_inc_main-flow__0'] && (
+    true
+    )
+  disabled: false
+  conf:
+    add:
+    - disabled: false
+      name: kind
+      value: '''b'''
+- id: eval
+  filter: |-
+    __e['__crblpacker_inc_main-flow__0'] && (
+    kind=='b'
+    )
+  disabled: false
+  conf:
+    add:
+    - disabled: false
+      name: classified
+      value: 'true'
+- id: eval
+  filter: |-
+    __e['__crblpacker_inc_main-flow__0'] && (
+    level=='stop'
+    )
+  disabled: false
+  conf:
+    add:
+    - disabled: false
+      name: stopped
+      value: 'true'
+  final: true
+- id: eval
+  filter: |-
+    __e['__crblpacker_inc_main-flow__0'] && (
+    true
+    )
+  disabled: false
+  conf:
+    add:
+    - disabled: false
+      name: continued
+      value: 'true'
+- id: eval
+  filter: 'true'
+  disabled: false
+  conf:
+    add:
+    - disabled: false
+      name: after
+      value: 'true'

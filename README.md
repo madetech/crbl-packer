@@ -126,13 +126,15 @@ directory name, because the e2e harness uses it as the Cribl pack id.
 **End-to-end tests** (`tests/e2e.rs`, behind the `e2e` feature) start the Cribl image pinned in
 `tests/e2e/CRIBL_IMAGE` with testcontainers, so Docker must be running. One sequential test:
 
-- for each case with an `e2e/` directory (`parent-chain`, `parent-inline`, `nested`), builds the
-  pack, imports it, routes an HTTP source through `pack:<case>` to a webhook served by the test,
+- for each case with an `e2e/` directory (`parent-chain`, `parent-inline`, `nested`,
+  `final-chain`, `final-inline`), builds the pack, imports it, routes an HTTP source through `pack:<case>` to a webhook served by the test,
   sends `e2e/input.ndjson` and compares what arrives with `e2e/expected.ndjson`. The comparison
   ignores event order, Cribl's volatile fields (`_time`, `cribl*`, `__*`, `host`, `_raw`) and any
   extra keys listed in `e2e/ignore.txt`. It also checks that no `__crblpacker*` field leaks out;
-- checks that `parent-chain` and `parent-inline` produce identical output (`@include` is
-  equivalent to Chain);
+- checks that each chain/inline pair (`parent-chain`/`parent-inline`, `final-chain`/`final-inline`)
+  has byte-identical `input.ndjson` and `expected.ndjson` and produces identical output
+  (`@include` is equivalent to Chain). The `final` pair covers a placeholder filter on a field the
+  target pipeline changes, and a filtered `final: true` function inside the target;
 - imports every other case whose golden output is a tree, to check Cribl accepts it.
 
 Failures are collected per scenario and reported together at the end. The container is removed

@@ -1,0 +1,5 @@
+{"n":1,"kind":"a","level":"stop"}
+{"n":2,"kind":"a","level":"go"}
+{"n":3,"kind":"c","level":"stop"}
+{"n":4,"kind":"a"}
+{"n":5,"kind":"b","level":"stop"}

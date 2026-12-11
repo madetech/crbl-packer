@@ -21,7 +21,20 @@ use cribl::Cribl;
 use listener::Listener;
 
 /// Cases with an `e2e/` directory of input and expected events, in run order.
-const BEHAVIOUR: &[&str] = &["parent-chain", "parent-inline", "nested"];
+const BEHAVIOUR: &[&str] = &[
+    "parent-chain",
+    "parent-inline",
+    "nested",
+    "final-chain",
+    "final-inline",
+];
+
+/// (chain, inline) case pairs that must behave identically: `@include` is equivalent to Chain.
+/// Their `input.ndjson` and `expected.ndjson` must be byte-identical.
+const EQUIVALENT: &[(&str, &str)] = &[
+    ("parent-chain", "parent-inline"),
+    ("final-chain", "final-inline"),
+];
 
 fn cases_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cases")
@@ -153,20 +166,25 @@ fn e2e() {
     }
 
     // The point of the exercise: @include must behave exactly like Chain.
-    let chain_vs_inline = (|| {
-        let path = |c: &str| cases_dir().join(c).join("e2e/expected.ndjson");
-        if read(&path("parent-chain"))? != read(&path("parent-inline"))? {
-            return Err("expected.ndjson files differ".to_owned());
-        }
-        match (outputs.get("parent-chain"), outputs.get("parent-inline")) {
-            (Some(chain), Some(inline)) => {
-                let ignore: Vec<String> = DEFAULT_IGNORE.iter().map(|s| s.to_string()).collect();
-                compare(inline, chain, &ignore)
+    for (chain, inline) in EQUIVALENT {
+        let chain_vs_inline = (|| {
+            let path = |c: &str, f: &str| cases_dir().join(c).join("e2e").join(f);
+            for f in ["input.ndjson", "expected.ndjson"] {
+                if read(&path(chain, f))? != read(&path(inline, f))? {
+                    return Err(format!("{f} files differ"));
+                }
             }
-            _ => Err("a parent scenario failed, so outputs cannot be compared".to_owned()),
-        }
-    })();
-    report("parent-chain == parent-inline".to_owned(), chain_vs_inline);
+            match (outputs.get(chain), outputs.get(inline)) {
+                (Some(c), Some(i)) => {
+                    let ignore: Vec<String> =
+                        DEFAULT_IGNORE.iter().map(|s| s.to_string()).collect();
+                    compare(i, c, &ignore)
+                }
+                _ => Err("a scenario of the pair failed, so outputs cannot be compared".to_owned()),
+            }
+        })();
+        report(format!("{chain} == {inline}"), chain_vs_inline);
+    }
 
     for case in import_only_cases() {
         println!("--- import {case}");

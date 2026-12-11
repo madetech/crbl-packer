@@ -129,7 +129,7 @@ fn package_names_match_case_names() {
         assert_eq!(v["name"].as_str(), Some(case.as_str()), "case {case}");
         checked += 1;
     }
-    assert!(checked >= 9, "expected at least 9 cases, saw {checked}");
+    assert!(checked >= 11, "expected at least 11 cases, saw {checked}");
 }
 
 macro_rules! golden {
@@ -150,3 +150,5 @@ golden!(err_unresolved, "err-unresolved");
 golden!(err_cycle, "err-cycle");
 golden!(err_include_final, "err-include-final");
 golden!(warn_expr, "warn-expr");
+golden!(final_chain, "final-chain");
+golden!(final_inline, "final-inline");

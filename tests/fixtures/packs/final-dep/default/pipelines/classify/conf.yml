@@ -1,0 +1,39 @@
+output: default
+streamtags: []
+asyncFuncTimeout: 1000
+functions:
+  # Changes the field the caller's filter reads, before any other work.
+  - id: eval
+    filter: "true"
+    disabled: false
+    conf:
+      add:
+        - disabled: false
+          name: kind
+          value: "'b'"
+  - id: eval
+    filter: "kind=='b'"
+    disabled: false
+    conf:
+      add:
+        - disabled: false
+          name: classified
+          value: "true"
+  # Stops matching events: nothing after this runs for them, here or in the caller.
+  - id: eval
+    filter: "level=='stop'"
+    disabled: false
+    conf:
+      add:
+        - disabled: false
+          name: stopped
+          value: "true"
+    final: true
+  - id: eval
+    filter: "true"
+    disabled: false
+    conf:
+      add:
+        - disabled: false
+          name: continued
+          value: "true"
