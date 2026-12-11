@@ -1,5 +1,6 @@
 pub mod catalogue;
 pub mod diag;
+pub mod include;
 pub mod layout;
 pub mod manifest;
 pub mod resolve;

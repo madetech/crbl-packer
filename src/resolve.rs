@@ -6,6 +6,7 @@ use serde_yaml_ng::Value;
 
 use crate::catalogue::{Kind, STRUCTURED};
 use crate::diag::{Code, Diag, Diagnostics};
+use crate::include::splice_includes;
 use crate::layout::{ROUTES, SEP, pipeline_id_of};
 use crate::tree::PackTree;
 use crate::vendor::VendoredDep;
@@ -122,13 +123,14 @@ pub fn resolve_parent(
             continue;
         };
         let mut doc = original.clone();
+        let mut spliced = false;
         if is_route {
             rewrite_route_refs(&mut doc, index, path, diags);
         } else {
-            // Task 7: splice `@include`s into `doc` here, before ref rewriting.
+            spliced = splice_includes(&mut doc, path, index, out, diags);
             rewrite_pipeline_refs(&mut doc, index, path, diags);
         }
-        if doc != original {
+        if spliced || doc != original {
             out.insert(path.clone(), yaml::to_bytes(&doc));
         }
     }
@@ -235,6 +237,27 @@ mod tests {
         let (_, d) = run(&[(MAIN, &chain_conf(&["@leaf", "@/x", "@leaf/"]))]);
         assert_eq!(codes(&d), vec![Code::MalformedRef; 3]);
         assert!(d.items[1].message.contains("@/x"));
+    }
+
+    #[test]
+    fn resolve_parent_splices() {
+        let leaf = "default/pipelines/leaf__normalize/conf.yml";
+        let conf = "functions:\n- {id: '@include', conf: {from: leaf, pipeline: normalize}}\n";
+        let mut t = PackTree::new();
+        t.insert(
+            leaf,
+            b"functions:\n- {id: eval, conf: {add: []}}\n".to_vec(),
+        );
+        t.insert(MAIN, conf.as_bytes().to_vec());
+        let paths = set([MAIN]);
+        let mut d = Diagnostics::default();
+        resolve_parent(&mut t, &paths, &index(), &mut d);
+        assert!(d.items.is_empty(), "{:?}", d.items);
+        let c = yml(&t, MAIN);
+        let f = c["functions"].as_sequence().unwrap();
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0]["id"], "eval");
+        assert!(!String::from_utf8_lossy(t.get(MAIN).unwrap()).contains("@include"));
     }
 
     #[test]
