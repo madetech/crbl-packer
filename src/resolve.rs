@@ -115,7 +115,8 @@ pub fn resolve_parent(
 ) {
     for path in parent_paths {
         let is_route = path == ROUTES;
-        if !is_route && pipeline_id_of(path).is_none() {
+        let host = pipeline_id_of(path);
+        if !is_route && host.is_none() {
             continue;
         }
         let Some(bytes) = out.get(path) else { continue };
@@ -124,11 +125,11 @@ pub fn resolve_parent(
         };
         let mut doc = original.clone();
         let mut spliced = false;
-        if is_route {
-            rewrite_route_refs(&mut doc, index, path, diags);
-        } else {
-            spliced = splice_includes(&mut doc, path, index, out, diags);
+        if let Some(host) = host {
+            spliced = splice_includes(&mut doc, path, host, index, out, diags);
             rewrite_pipeline_refs(&mut doc, index, path, diags);
+        } else {
+            rewrite_route_refs(&mut doc, index, path, diags);
         }
         if spliced || doc != original {
             out.insert(path.clone(), yaml::to_bytes(&doc));

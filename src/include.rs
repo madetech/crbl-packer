@@ -11,35 +11,11 @@ use crate::tree::PackTree;
 use crate::yaml;
 
 pub const PLACEHOLDER_ID: &str = "@include";
+/// Prefix of the internal field holding a placeholder filter's value.
+pub const FLAG_PREFIX: &str = "__crblpacker_inc_";
 
 fn key(s: &str) -> Value {
     Value::String(s.to_owned())
-}
-
-/// Namespaces flags from a vendored pipeline's own earlier splicing.
-fn rename_flags(f: &mut Value, vid: &str) {
-    let to = format!("__crblpacker_inc_{vid}{SEP}");
-    let fix = |v: &mut Value| {
-        if let Value::String(s) = v {
-            *s = s.replace("__crblpacker_inc_", &to);
-        }
-    };
-    if let Some(v) = f.get_mut("filter") {
-        fix(v);
-    }
-    if let Some(adds) = f
-        .get_mut("conf")
-        .and_then(|c| c.get_mut("add"))
-        .and_then(Value::as_sequence_mut)
-    {
-        for a in adds {
-            for k in ["name", "value"] {
-                if let Some(v) = a.get_mut(k) {
-                    fix(v);
-                }
-            }
-        }
-    }
 }
 
 fn str_field<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
@@ -52,6 +28,7 @@ fn is_true(v: &Value, k: &str) -> bool {
 
 struct Ctx<'a> {
     file: &'a str,
+    host: &'a str,
     index: &'a DepIndex,
     out: &'a PackTree,
     parent_groups: BTreeSet<String>,
@@ -129,7 +106,10 @@ fn expand(ph: &Value, n: usize, cx: &mut Ctx, diags: &mut Diagnostics) -> Option
         None | Some("true") => None,
         Some(f) => Some(f),
     };
-    let flag = format!("__crblpacker_inc_{n}");
+    // Unique pack-wide: the host pipeline id is unique, and `vendor()` prefixes the alias.
+    // Read via `__e[...]` because ids and aliases may contain `-`.
+    let flag = format!("{FLAG_PREFIX}{}{SEP}{n}", cx.host);
+    let flag_ref = format!("__e['{flag}']");
     let mut res = Vec::new();
     if let Some(f) = filter {
         let mut ev = Mapping::new();
@@ -149,13 +129,12 @@ fn expand(ph: &Value, n: usize, cx: &mut Ctx, diags: &mut Diagnostics) -> Option
     let funcs = dep.get("functions").and_then(Value::as_sequence);
     for f in funcs.into_iter().flatten() {
         let mut f = f.clone();
-        rename_flags(&mut f, &vid);
         if let Some(m) = f.as_mapping_mut() {
             if filter.is_some() {
                 let own = str_field(&Value::Mapping(m.clone()), "filter")
                     .unwrap_or("true")
                     .to_owned();
-                m.insert(key("filter"), key(&format!("{flag} && ({own})")));
+                m.insert(key("filter"), key(&format!("{flag_ref} && ({own})")));
             }
             let gid = m.get("groupId").and_then(Value::as_str).map(str::to_owned);
             match (gid, ph_group) {
@@ -173,10 +152,11 @@ fn expand(ph: &Value, n: usize, cx: &mut Ctx, diags: &mut Diagnostics) -> Option
     Some(res)
 }
 
-/// Replaces every `@include` in conf.functions. Returns true if conf changed.
+/// Replaces every `@include` in conf.functions of pipeline `host`. Returns true if conf changed.
 pub fn splice_includes(
     conf: &mut Value,
     file: &str,
+    host: &str,
     index: &DepIndex,
     out: &PackTree,
     diags: &mut Diagnostics,
@@ -212,6 +192,7 @@ pub fn splice_includes(
         .unwrap_or_default();
     let mut cx = Ctx {
         file,
+        host,
         index,
         out,
         parent_groups,
@@ -282,7 +263,7 @@ mod tests {
     fn run(parent: &str) -> (Value, bool, Diagnostics) {
         let mut conf: Value = serde_yaml_ng::from_str(parent).unwrap();
         let mut d = Diagnostics::default();
-        let changed = splice_includes(&mut conf, "f", &index(), &out(), &mut d);
+        let changed = splice_includes(&mut conf, "f", "main", &index(), &out(), &mut d);
         (conf, changed, d)
     }
 
@@ -307,11 +288,12 @@ mod tests {
         assert_eq!(f[3]["filter"], "true");
         assert_eq!(f[3]["groupId"], "pg");
         let add = &f[3]["conf"]["add"][0];
-        assert_eq!(add["name"], "__crblpacker_inc_2");
+        assert_eq!(add["name"], "__crblpacker_inc_main__2");
         assert_eq!(add["value"], "!!(hostname!=null)");
-        assert_eq!(f[4]["filter"], "__crblpacker_inc_2 && (true)");
+        let flag = "__e['__crblpacker_inc_main__2']";
+        assert_eq!(f[4]["filter"], format!("{flag} && (true)"));
         assert_eq!(f[4]["groupId"], "pg");
-        assert_eq!(f[5]["filter"], "__crblpacker_inc_2 && (x>1)");
+        assert_eq!(f[5]["filter"], format!("{flag} && (x>1)"));
         assert_eq!(f[5]["groupId"], "leaf__normalize__g1");
         let g = conf["groups"].as_mapping().unwrap();
         let keys: Vec<_> = g.keys().map(|k| k.as_str().unwrap()).collect();
@@ -330,26 +312,39 @@ mod tests {
     }
 
     #[test]
-    fn nested_flags_are_namespaced() {
+    fn vendored_flags_are_spliced_unchanged() {
         let mut t = out();
-        let inner = "functions:\n\
-            - {id: eval, filter: \"true\", conf: {add: [{name: __crblpacker_inc_0, value: \"!!(A)\"}]}}\n\
-            - {id: eval, filter: \"__crblpacker_inc_0 && (x)\", conf: {add: [{name: k, value: \"__crblpacker_inc_0\"}]}}\n";
-        t.insert(pipeline_conf("leaf__normalize"), inner.as_bytes().to_vec());
+        let own = "__crblpacker_inc_leaf__normalize__0";
+        let inner = format!(
+            "functions:\n\
+            - {{id: eval, filter: \"true\", conf: {{add: [{{name: {own}, value: \"!!(A)\"}}]}}}}\n\
+            - {{id: eval, filter: \"__e['{own}'] && (x)\", conf: {{add: [{{name: k, value: \"{own}\"}}]}}}}\n"
+        );
+        t.insert(pipeline_conf("leaf__normalize"), inner.into_bytes());
         let p = "functions:\n- {id: \"@include\", filter: B, conf: {from: leaf, pipeline: normalize}}\n";
         let mut conf: Value = serde_yaml_ng::from_str(p).unwrap();
         let mut d = Diagnostics::default();
-        splice_includes(&mut conf, "f", &index(), &t, &mut d);
+        splice_includes(&mut conf, "f", "main", &index(), &t, &mut d);
+        assert!(d.items.is_empty(), "{:?}", d.items);
         let f = conf["functions"].as_sequence().unwrap();
-        assert_eq!(f[0]["conf"]["add"][0]["name"], "__crblpacker_inc_0");
-        let nm = "__crblpacker_inc_leaf__normalize__0";
-        assert_eq!(f[1]["conf"]["add"][0]["name"], nm);
-        assert_eq!(f[1]["filter"], "__crblpacker_inc_0 && (true)");
-        assert_eq!(
-            f[2]["filter"],
-            format!("__crblpacker_inc_0 && ({nm} && (x))")
-        );
-        assert_eq!(f[2]["conf"]["add"][0]["value"], nm);
+        let host = "__e['__crblpacker_inc_main__0']";
+        assert_eq!(f[0]["conf"]["add"][0]["name"], "__crblpacker_inc_main__0");
+        assert_eq!(f[1]["conf"]["add"][0]["name"], own);
+        assert_eq!(f[1]["filter"], format!("{host} && (true)"));
+        assert_eq!(f[2]["filter"], format!("{host} && (__e['{own}'] && (x))"));
+        assert_eq!(f[2]["conf"]["add"][0]["value"], own);
+    }
+
+    #[test]
+    fn flag_names_include_host_pipeline() {
+        let p = "functions:\n- {id: \"@include\", filter: B, conf: {from: leaf, pipeline: normalize}}\n";
+        for host in ["main", "other", "mid__a"] {
+            let mut conf: Value = serde_yaml_ng::from_str(p).unwrap();
+            let mut d = Diagnostics::default();
+            splice_includes(&mut conf, "f", host, &index(), &out(), &mut d);
+            let name = &conf["functions"][0]["conf"]["add"][0]["name"];
+            assert_eq!(name, &Value::from(format!("__crblpacker_inc_{host}__0")));
+        }
     }
 
     #[test]
@@ -359,7 +354,7 @@ mod tests {
         )
         .unwrap();
         let mut d = Diagnostics::default();
-        splice_includes(&mut conf, "f", &index(), &PackTree::new(), &mut d);
+        splice_includes(&mut conf, "f", "main", &index(), &PackTree::new(), &mut d);
         assert_eq!(codes(&d), vec![Code::UnknownPipeline]);
         assert!(d.items[0].message.contains("conf.yml"));
     }

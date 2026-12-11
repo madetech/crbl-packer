@@ -6,6 +6,7 @@ use serde_yaml_ng::{Mapping, Value};
 
 use crate::catalogue::{Renames, rewrite_expr, rewrite_pipeline};
 use crate::diag::{Code, Diag, Diagnostics};
+use crate::include::FLAG_PREFIX;
 use crate::layout::{
     KEYED_YML, LOOKUPS_DIR, NOT_VENDORED, PIPELINES_DIR, PREFIXED_FILE_DIRS, SEP, VARS,
     pipeline_id_of,
@@ -53,6 +54,17 @@ fn rewrite_exact(v: &mut Value, map: &BTreeMap<String, String>) {
         }
         Value::Sequence(q) => q.iter_mut().for_each(|i| rewrite_exact(i, map)),
         Value::Mapping(m) => m.values_mut().for_each(|i| rewrite_exact(i, map)),
+        _ => {}
+    }
+}
+
+/// Namespaces `@include` flags from the dep's own splicing: `__crblpacker_inc_<host>__<n>`
+/// becomes `__crblpacker_inc_<alias>__<host>__<n>`, matching the vendored pipeline id.
+fn namespace_flags(v: &mut Value, to: &str) {
+    match v {
+        Value::String(s) if s.contains(FLAG_PREFIX) => *s = s.replace(FLAG_PREFIX, to),
+        Value::Sequence(q) => q.iter_mut().for_each(|i| namespace_flags(i, to)),
+        Value::Mapping(m) => m.values_mut().for_each(|i| namespace_flags(i, to)),
         _ => {}
     }
 }
@@ -155,6 +167,7 @@ pub fn vendor(
                     continue;
                 };
                 rewrite_pipeline(&mut conf, &r, path, diags);
+                namespace_flags(&mut conf, &format!("{FLAG_PREFIX}{alias}{SEP}"));
                 yaml::to_bytes(&conf)
             } else {
                 bytes.to_vec()
@@ -361,6 +374,38 @@ mod tests {
         assert_eq!(d.items.len(), 1);
         assert_eq!(d.items[0].code, Code::UnknownDepFile);
         assert_eq!(d.items[0].file.as_deref(), Some("default/weird.yml"));
+    }
+
+    #[test]
+    fn include_flags_are_namespaced_by_alias() {
+        let mut dep = PackTree::new();
+        dep.insert(
+            "default/pipelines/a/conf.yml",
+            b"functions:\n\
+            - {id: eval, filter: 'true', conf: {add: [{name: __crblpacker_inc_a__0, value: '!!(x)'}]}}\n\
+            - {id: eval, filter: \"__e['__crblpacker_inc_a__0'] && (y)\", conf: {add: [{name: k, value: __crblpacker_inc_a__0}], nested: {deep: [__crblpacker_inc_a__0]}}}\n"
+                .to_vec(),
+        );
+        let mut out = PackTree::new();
+        let mut d = Diagnostics::default();
+        vendor(&dep, "mid", &mut out, &mut d);
+        assert!(d.items.is_empty(), "{:?}", d.items);
+        let text = String::from_utf8(
+            out.get("default/pipelines/mid__a/conf.yml")
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(!text.contains("__crblpacker_inc_a__"), "{text}");
+        let c = yml(&out, "default/pipelines/mid__a/conf.yml");
+        let nm = "__crblpacker_inc_mid__a__0";
+        assert_eq!(c["functions"][0]["conf"]["add"][0]["name"], nm);
+        assert_eq!(
+            c["functions"][1]["filter"],
+            Value::from(format!("__e['{nm}'] && (y)"))
+        );
+        assert_eq!(c["functions"][1]["conf"]["add"][0]["value"], nm);
+        assert_eq!(c["functions"][1]["conf"]["nested"]["deep"][0], nm);
     }
 
     #[test]

@@ -14,10 +14,10 @@ functions:
   filter: 'true'
   conf:
     add:
-    - name: __crblpacker_inc_0
+    - name: __crblpacker_inc_main__0
       value: '!!(hostname!=null)'
 - id: eval
-  filter: __crblpacker_inc_0 && (true)
+  filter: __e['__crblpacker_inc_main__0'] && (true)
   disabled: false
   conf:
     add:
@@ -25,7 +25,7 @@ functions:
       name: normalized
       value: 'true'
 - id: lookup
-  filter: __crblpacker_inc_0 && (true)
+  filter: __e['__crblpacker_inc_main__0'] && (true)
   disabled: false
   conf:
     matchMode: exact
@@ -43,7 +43,7 @@ functions:
     ignoreCase: false
   groupId: leaf__normalize__g1
 - id: chain
-  filter: __crblpacker_inc_0 && (true)
+  filter: __e['__crblpacker_inc_main__0'] && (true)
   disabled: false
   conf:
     processor: leaf__tag

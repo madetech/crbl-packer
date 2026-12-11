@@ -156,10 +156,14 @@ that wasn't rewritten produces a warning, never a silent miss.
 `@include` must behave the same as chaining the pipeline (same events out). Splicing rules:
 - Placeholder `disabled: true` → removed, nothing spliced.
 - Placeholder `filter` other than `true` → evaluated **once**: an Eval function is emitted first
-  setting internal field `__crblpacker_inc_<n>` = `(<placeholder filter>)`; each spliced function's
-  filter becomes `__crblpacker_inc_<n> && (<fn filter>)`. Double-underscore fields are Cribl-internal
-  and not sent to destinations. (Avoids re-evaluating the filter after spliced functions mutate
-  fields it reads.)
+  setting internal field `__crblpacker_inc_<host>__<n>` = `!!(<placeholder filter>)`, where `<host>`
+  is the id of the pipeline being processed and `<n>` the placeholder's index; each spliced
+  function's filter becomes `__e['__crblpacker_inc_<host>__<n>'] && (<fn filter>)` (`__e[...]`
+  because ids and aliases may contain `-`). Vendoring a dependency rewrites `__crblpacker_inc_` to
+  `__crblpacker_inc_<alias>__` in every string of its pipeline confs, so the name always tracks the
+  (unique) vendored pipeline id. Double-underscore fields are Cribl-internal and not sent to
+  destinations. (Avoids re-evaluating the filter after spliced functions mutate fields it reads.)
+  Note: the name was changed from `__crblpacker_inc_<n>` so it is unique pack-wide.
 - Function groups in the spliced pipeline → group IDs prefixed and added to the parent's `groups`.
   Placeholder `groupId`, if set, applies to spliced functions that have no group of their own.
 - `final` flags are kept as-is. Per Cribl Chain docs, `final` inside a chained pipeline already

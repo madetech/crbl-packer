@@ -203,3 +203,80 @@ fn crbl_dependency() {
     assert!(!r.diags.has_errors(), "{:?}", r.diags.items);
     assert!(r.tree.contains(&pipeline_conf("ref__outer")));
 }
+
+/// Flag name -> pipelines that define it (as an Eval `add` name).
+fn flag_owners(tree: &PackTree) -> std::collections::BTreeMap<String, Vec<String>> {
+    let re = regex::Regex::new(r"__crblpacker_inc_[A-Za-z0-9_-]+").unwrap();
+    let mut owners: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for path in tree.paths() {
+        let Some(id) = crbl_packer::layout::pipeline_id_of(path) else {
+            continue;
+        };
+        let conf: serde_yaml_ng::Value =
+            serde_yaml_ng::from_slice(tree.get(path).unwrap()).unwrap();
+        let funcs = conf["functions"].as_sequence().cloned().unwrap_or_default();
+        let mut defined = std::collections::BTreeSet::new();
+        for f in &funcs {
+            for a in f["conf"]["add"].as_sequence().into_iter().flatten() {
+                if let Some(n) = a["name"].as_str().filter(|n| re.is_match(n)) {
+                    defined.insert(n.to_owned());
+                }
+            }
+        }
+        // Every flag a filter reads must be set in the same pipeline.
+        for f in &funcs {
+            for m in re.find_iter(f["filter"].as_str().unwrap_or("")) {
+                assert!(
+                    defined.contains(m.as_str()),
+                    "{id} reads {} it never sets",
+                    m.as_str()
+                );
+            }
+        }
+        for n in defined {
+            owners.entry(n).or_default().push(id.to_owned());
+        }
+    }
+    owners
+}
+
+/// Reviewer's case: `main` includes `mid/b` (filter `p==1`), `mid/b` chains to `mid/a`, which has
+/// its own filtered include. No flag may be set by two distinct pipelines.
+#[test]
+fn include_flags_are_unique_across_pipelines() {
+    let d = tempfile::tempdir().unwrap();
+    let inc = |from: &str, pipe: &str, filter: &str| {
+        format!(
+            "- {{id: '@include', filter: \"{filter}\", conf: {{from: {from}, pipeline: {pipe}}}}}\n"
+        )
+    };
+    let main = format!(
+        "functions:\n{}- {{id: chain, conf: {{processor: other}}}}\n- {{id: eval, conf: {{add: [{{name: after, value: '1'}}]}}}}\n",
+        inc("mid", "b", "p==1")
+    );
+    // `main` chains `other`; both have a filtered include at index 0.
+    let other = format!("functions:\n{}", inc("mid", "b", "r==1"));
+    let mid_a = format!("functions:\n{}", inc("leaf", "x", "q==1"));
+    write(
+        d.path(),
+        &[
+            ("parent/crbl-packer.yml", "deps:\n  mid: {path: ../mid}\n"),
+            ("parent/default/pipelines/main/conf.yml", &main),
+            ("parent/default/pipelines/other/conf.yml", &other),
+            ("mid/crbl-packer.yml", "deps:\n  leaf: {path: ../leaf}\n"),
+            (
+                "mid/default/pipelines/b/conf.yml",
+                "functions:\n- {id: chain, conf: {processor: a}}\n- {id: eval, conf: {add: [{name: b, value: '1'}]}}\n",
+            ),
+            ("mid/default/pipelines/a/conf.yml", &mid_a),
+            ("leaf/default/pipelines/x/conf.yml", PIPE),
+        ],
+    );
+    let r = build_pack(&d.path().join("parent"));
+    assert!(!r.diags.has_errors(), "{:?}", r.diags.items);
+    let owners = flag_owners(&r.tree);
+    assert_eq!(owners.len(), 3, "{owners:?}");
+    for (flag, pipes) in &owners {
+        assert_eq!(pipes.len(), 1, "{flag} is set in {pipes:?}");
+    }
+}
