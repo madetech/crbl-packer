@@ -218,8 +218,9 @@ fn flag_owners(tree: &PackTree) -> std::collections::BTreeMap<String, Vec<String
         let mut defined = std::collections::BTreeSet::new();
         for f in &funcs {
             for a in f["conf"]["add"].as_sequence().into_iter().flatten() {
-                if let Some(n) = a["name"].as_str().filter(|n| re.is_match(n)) {
-                    defined.insert(n.to_owned());
+                // Names are single-quoted so Cribl's Eval accepts `-` in them.
+                if let Some(n) = a["name"].as_str().and_then(|n| re.find(n)) {
+                    defined.insert(n.as_str().to_owned());
                 }
             }
         }

@@ -158,8 +158,9 @@ that wasn't rewritten produces a warning, never a silent miss.
 - Placeholder `filter` other than `true` → evaluated **once**: an Eval function is emitted first
   setting internal field `__crblpacker_inc_<host>__<n>` = `!!(<placeholder filter>)`, where `<host>`
   is the id of the pipeline being processed and `<n>` the placeholder's index; each spliced
-  function's filter becomes `__e['__crblpacker_inc_<host>__<n>'] && (<fn filter>)` (`__e[...]`
-  because ids and aliases may contain `-`). Vendoring a dependency rewrites `__crblpacker_inc_` to
+  function's filter becomes `__e['__crblpacker_inc_<host>__<n>'] && (<fn filter>)`. Ids and
+  aliases may contain `-`, so the Eval name is single-quoted (`'__crblpacker_inc_...'`) and the
+  flag is read via `__e[...]`; Cribl silently sets nothing for an unquoted Eval name with `-`. Vendoring a dependency rewrites `__crblpacker_inc_` to
   `__crblpacker_inc_<alias>__` in every string of its pipeline confs, so the name always tracks the
   (unique) vendored pipeline id. Double-underscore fields are Cribl-internal and not sent to
   destinations. (Avoids re-evaluating the filter after spliced functions mutate fields it reads.)

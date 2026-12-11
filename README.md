@@ -49,9 +49,10 @@ becomes `processor: common__normalize`. Only `@alias/...` values are touched.
 is replaced in place by the functions of `common__normalize`. A placeholder filter other than
 `true` (or absent) is evaluated once, by an Eval inserted first, into the internal field
 `__crblpacker_inc_<host>__<n>` (`<host>` is the pipeline holding the placeholder, `<n>` its index),
-and each spliced function's filter becomes `__e['<that field>'] && (<its own filter>)`. Vendoring
-prefixes these names with the alias (`__crblpacker_inc_<alias>__<host>__<n>`), so every flag is
-unique across the pack. A disabled placeholder is dropped.
+and each spliced function's filter becomes `__e['<that field>'] && (<its own filter>)`. Ids and
+aliases may contain `-`, so the Eval name is single-quoted and the field is read via `__e[...]`.
+Vendoring prefixes these names with the alias (`__crblpacker_inc_<alias>__<host>__<n>`), so every
+flag is unique across the pack. A disabled placeholder is dropped.
 
 **Lookup** - in a parent Lookup function:
 

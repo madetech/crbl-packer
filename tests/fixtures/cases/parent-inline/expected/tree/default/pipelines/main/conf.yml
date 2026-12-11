@@ -14,7 +14,7 @@ functions:
   filter: 'true'
   conf:
     add:
-    - name: __crblpacker_inc_main__0
+    - name: '''__crblpacker_inc_main__0'''
       value: |-
         !!(
         hostname!=null

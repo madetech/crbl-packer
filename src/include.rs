@@ -127,7 +127,8 @@ fn expand(ph: &Value, n: usize, cx: &mut Ctx, diags: &mut Diagnostics) -> Option
         }
     };
     // Unique pack-wide: the host pipeline id is unique, and `vendor()` prefixes the alias.
-    // Read via `__e[...]` because ids and aliases may contain `-`.
+    // Ids and aliases may contain `-`, so the flag is read as `__e['<flag>']` and the Eval
+    // name is single-quoted (both verified against Cribl).
     let flag = format!("{FLAG_PREFIX}{}{SEP}{n}", cx.host);
     let flag_ref = format!("__e['{flag}']");
     let mut res = Vec::new();
@@ -136,7 +137,8 @@ fn expand(ph: &Value, n: usize, cx: &mut Ctx, diags: &mut Diagnostics) -> Option
         ev.insert(key("id"), key("eval"));
         ev.insert(key("filter"), key("true"));
         let mut add = Mapping::new();
-        add.insert(key("name"), key(&flag));
+        // Quoted: Cribl's Eval silently sets nothing for an unquoted name containing `-`.
+        add.insert(key("name"), key(&format!("'{flag}'")));
         // Newlines so a trailing `//` comment in the filter cannot swallow the `)`.
         add.insert(key("value"), key(&format!("!!(\n{f}\n)")));
         let mut conf = Mapping::new();
@@ -317,7 +319,7 @@ mod tests {
         assert_eq!(f[3]["filter"], "true");
         assert_eq!(f[3]["groupId"], "pg");
         let add = &f[3]["conf"]["add"][0];
-        assert_eq!(add["name"], "__crblpacker_inc_main__2");
+        assert_eq!(add["name"], "'__crblpacker_inc_main__2'");
         assert_eq!(add["value"], "!!(\nhostname!=null\n)");
         let flag = "__e['__crblpacker_inc_main__2']";
         assert_eq!(f[4]["filter"], format!("{flag} && (\ntrue\n)"));
@@ -357,7 +359,7 @@ mod tests {
         assert!(d.items.is_empty(), "{:?}", d.items);
         let f = conf["functions"].as_sequence().unwrap();
         let host = "__e['__crblpacker_inc_main__0']";
-        assert_eq!(f[0]["conf"]["add"][0]["name"], "__crblpacker_inc_main__0");
+        assert_eq!(f[0]["conf"]["add"][0]["name"], "'__crblpacker_inc_main__0'");
         assert_eq!(f[1]["conf"]["add"][0]["name"], own);
         assert_eq!(f[1]["filter"], format!("{host} && (\ntrue\n)"));
         assert_eq!(
@@ -370,12 +372,12 @@ mod tests {
     #[test]
     fn flag_names_include_host_pipeline() {
         let p = "functions:\n- {id: \"@include\", filter: B, conf: {from: leaf, pipeline: normalize}}\n";
-        for host in ["main", "other", "mid__a"] {
+        for host in ["main", "main-flow", "mid__a"] {
             let mut conf: Value = serde_yaml_ng::from_str(p).unwrap();
             let mut d = Diagnostics::default();
             splice_includes(&mut conf, "f", host, &index(), &out(), &mut d);
             let name = &conf["functions"][0]["conf"]["add"][0]["name"];
-            assert_eq!(name, &Value::from(format!("__crblpacker_inc_{host}__0")));
+            assert_eq!(name, &Value::from(format!("'__crblpacker_inc_{host}__0'")));
         }
     }
 
