@@ -141,3 +141,39 @@ fn diag_display() {
         "warning[unrewritten-name]: m"
     );
 }
+
+fn evil_crbl(name: &str) -> Vec<u8> {
+    let mut h = tar::Header::new_gnu();
+    h.as_gnu_mut().unwrap().name[..name.len()].copy_from_slice(name.as_bytes());
+    h.set_size(1);
+    h.set_mode(0o644);
+    h.set_entry_type(tar::EntryType::Regular);
+    h.set_cksum();
+    let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    let mut b = tar::Builder::new(gz);
+    b.append(&h, &b"x"[..]).unwrap();
+    b.into_inner().unwrap().finish().unwrap()
+}
+
+#[test]
+fn from_crbl_rejects_path_traversal() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["../x", "a/../../x", "/abs/x"] {
+        let p = dir.path().join("evil.crbl");
+        std::fs::write(&p, evil_crbl(name)).unwrap();
+        assert!(
+            matches!(PackTree::from_crbl(&p), Err(TreeError::Invalid { .. })),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn write_dir_rejects_unsafe_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["../x", "/abs/x"] {
+        let mut t = PackTree::new();
+        t.insert(name, b"x".to_vec());
+        assert!(t.write_dir(dir.path()).is_err(), "{name}");
+    }
+}

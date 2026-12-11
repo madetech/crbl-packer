@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use flate2::read::GzDecoder;
 use flate2::{Compression, GzBuilder};
@@ -71,6 +71,9 @@ impl PackTree {
                 .to_string_lossy()
                 .replace('\\', "/");
             let name = name.trim_start_matches("./").to_owned();
+            if !is_safe_rel(&name) {
+                return Err(invalid(format!("unsafe entry path {name:?}")));
+            }
             let mut bytes = Vec::new();
             entry
                 .read_to_end(&mut bytes)
@@ -101,6 +104,14 @@ impl PackTree {
     }
 
     pub fn write_dir(&self, path: &Path) -> io::Result<()> {
+        for rel in self.files.keys() {
+            if !is_safe_rel(rel) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("unsafe path {rel:?}"),
+                ));
+            }
+        }
         for (rel, bytes) in &self.files {
             let target = path.join(rel);
             if let Some(parent) = target.parent() {
@@ -171,6 +182,14 @@ impl PackTree {
         }
         result
     }
+}
+
+/// True if `rel` is a non-empty relative path with only normal components.
+fn is_safe_rel(rel: &str) -> bool {
+    !rel.is_empty()
+        && Path::new(rel)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
 }
 
 fn walk(dir: &Path, prefix: &str, tree: &mut PackTree) -> Result<(), TreeError> {
