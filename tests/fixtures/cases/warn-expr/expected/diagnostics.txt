@@ -1,1 +1,1 @@
-warning[unrewritten-name] default/pipelines/note/conf.yml: lookup name `hosts.csv` appears in a string that was not rewritten
+warning[unrewritten-name] default/pipelines/note/conf.yml: [dep dep] lookup name `hosts.csv` appears in a string that was not rewritten

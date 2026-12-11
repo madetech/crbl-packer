@@ -127,7 +127,9 @@ fn build_inner(src: &Path, stack: &mut Vec<PathBuf>) -> BuildResult {
     let parent_paths: BTreeSet<String> = out.paths().map(str::to_owned).collect();
     let mut vendored = Vec::new();
     for (alias, dep_tree) in &loaded {
-        vendored.push(vendor(dep_tree, alias, &mut out, &mut diags));
+        let mut scratch = Diagnostics::default();
+        vendored.push(vendor(dep_tree, alias, &mut out, &mut scratch));
+        prefixed(alias, scratch, &mut diags);
     }
     let index = DepIndex::new(vendored);
     resolve_parent(&mut out, &parent_paths, &index, &mut diags);

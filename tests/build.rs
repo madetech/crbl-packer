@@ -280,3 +280,31 @@ fn include_flags_are_unique_across_pipelines() {
         assert_eq!(pipes.len(), 1, "{flag} is set in {pipes:?}");
     }
 }
+
+#[test]
+fn vendor_diagnostics_name_the_dependency() {
+    let d = tempfile::tempdir().unwrap();
+    write(
+        d.path(),
+        &[
+            (
+                "p/crbl-packer.yml",
+                "deps:\n  a: {path: ../a}\n  b: {path: ../b}\n",
+            ),
+            ("a/default/pipelines/x/conf.yml", "functions: ["),
+            ("b/default/pipelines/x/conf.yml", "functions: ["),
+        ],
+    );
+    let r = build_pack(&d.path().join("p"));
+    let lines: Vec<String> = r
+        .diags
+        .items
+        .iter()
+        .filter(|i| i.code == Code::YamlInvalid)
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_ne!(lines[0], lines[1]);
+    assert!(lines.iter().any(|l| l.contains("[dep a]")), "{lines:?}");
+    assert!(lines.iter().any(|l| l.contains("[dep b]")), "{lines:?}");
+}
