@@ -50,6 +50,28 @@ fn build(case: &str) -> Result<Vec<u8>, String> {
     result.tree.to_crbl_bytes().map_err(|e| e.to_string())
 }
 
+/// Imports `bytes` as pack `case` and runs `body`. The pack is deleted before the
+/// import (in case an earlier delete failed) and always deleted afterwards, whether
+/// the import or `body` failed, so the next scenario starts clean.
+fn with_pack<T>(
+    cribl: &Cribl,
+    case: &str,
+    bytes: &[u8],
+    body: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    cribl
+        .delete_pack(case)
+        .map_err(|e| format!("pre-import cleanup: {e}"))?;
+    let outcome = cribl.import_pack(case, bytes).and_then(|()| body());
+    let cleaned = cribl.delete_pack(case);
+    match (outcome, cleaned) {
+        (Ok(v), Ok(())) => Ok(v),
+        (Err(e), Ok(())) => Err(e),
+        (Ok(_), Err(c)) => Err(format!("cleanup: {c}")),
+        (Err(e), Err(c)) => Err(format!("{e}\n  and cleanup: {c}")),
+    }
+}
+
 /// Runs one behaviour case and returns the events Cribl emitted.
 fn behaviour(cribl: &Cribl, listener: &Listener, case: &str) -> Result<Vec<Value>, String> {
     let dir = cases_dir().join(case).join("e2e");
@@ -65,8 +87,7 @@ fn behaviour(cribl: &Cribl, listener: &Listener, case: &str) -> Result<Vec<Value
     );
 
     let bytes = build(case)?;
-    cribl.import_pack(case, &bytes)?;
-    let outcome = (|| {
+    with_pack(cribl, case, &bytes, || {
         cribl.route_to_pack(case, &listener.container_url())?;
         listener.clear();
         cribl.send(&input)?;
@@ -88,12 +109,7 @@ fn behaviour(cribl: &Cribl, listener: &Listener, case: &str) -> Result<Vec<Value
             ));
         }
         Ok(actual)
-    })();
-    // Always try to remove the pack so the next scenario starts clean.
-    let deleted = cribl.delete_pack(case);
-    let actual = outcome?;
-    deleted?;
-    Ok(actual)
+    })
 }
 
 /// Every other case whose golden output is a tree (no expected errors) must import.
@@ -111,8 +127,7 @@ fn import_only_cases() -> Vec<String> {
 
 fn import_only(cribl: &Cribl, case: &str) -> Result<(), String> {
     let bytes = build(case)?;
-    cribl.import_pack(case, &bytes)?;
-    cribl.delete_pack(case)
+    with_pack(cribl, case, &bytes, || Ok(()))
 }
 
 #[test]

@@ -197,14 +197,28 @@ impl Cribl {
         Ok(())
     }
 
-    /// Points the global route table back at `main` (Cribl refuses to delete a pack a
-    /// route references), then deletes the pack.
+    fn has_pack(&self, pack_id: &str) -> Result<bool, String> {
+        let packs = ok_json("list packs", self.get("/packs"))?;
+        let items = packs["items"]
+            .as_array()
+            .ok_or_else(|| format!("list packs: no items in {packs}"))?;
+        Ok(items.iter().any(|p| p["id"] == pack_id))
+    }
+
+    /// Makes sure pack `pack_id` is not installed; a missing pack is not an error.
+    /// Points the global route table back at `main` first, because Cribl refuses to
+    /// delete a pack a route references.
     pub fn delete_pack(&self, pack_id: &str) -> Result<(), String> {
         self.set_route("main", "default")?;
-        ok_json(
-            &format!("delete pack {pack_id}"),
-            self.call("DELETE", &format!("/packs/{pack_id}"), None),
-        )?;
+        if self.has_pack(pack_id)? {
+            ok_json(
+                &format!("delete pack {pack_id}"),
+                self.call("DELETE", &format!("/packs/{pack_id}"), None),
+            )?;
+        }
+        if self.has_pack(pack_id)? {
+            return Err(format!("pack {pack_id} is still installed after delete"));
+        }
         Ok(())
     }
 
