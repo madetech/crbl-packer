@@ -1,0 +1,1 @@
+error[include-final] default/pipelines/main/conf.yml: `@include` #0 must not be `final: true`

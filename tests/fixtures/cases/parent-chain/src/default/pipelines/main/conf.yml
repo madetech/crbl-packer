@@ -1,0 +1,34 @@
+output: default
+streamtags: []
+asyncFuncTimeout: 1000
+functions:
+  - id: eval
+    filter: "true"
+    disabled: false
+    conf:
+      add:
+        - disabled: false
+          name: stage
+          value: "'parent'"
+  - id: chain
+    filter: "hostname!=null"
+    disabled: false
+    conf:
+      processor: "@leaf/normalize"
+  - id: lookup
+    filter: "true"
+    disabled: false
+    conf:
+      matchMode: exact
+      matchType: specific
+      reload:
+        type: never
+      file: "@leaf/hosts.csv"
+      inFields:
+        - eventField: hostname
+          lookupField: hostname
+      outFields:
+        - lookupField: owner
+          eventField: owner_parent
+      addToEvent: false
+      ignoreCase: false

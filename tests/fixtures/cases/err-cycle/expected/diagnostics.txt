@@ -1,0 +1,1 @@
+error[dep-cycle]: [dep b] [dep src] dependency cycle: <root>/tests/fixtures/cases/err-cycle/src -> <root>/tests/fixtures/cases/err-cycle/b -> <root>/tests/fixtures/cases/err-cycle/src

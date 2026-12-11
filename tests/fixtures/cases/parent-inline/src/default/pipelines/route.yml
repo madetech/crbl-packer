@@ -1,0 +1,22 @@
+id: default
+routes:
+  - id: direct
+    name: direct
+    final: true
+    disabled: false
+    pipeline: "@leaf/tag"
+    description: ""
+    enableOutputExpression: false
+    filter: "sourcetype=='direct'"
+    clones: []
+    output: default
+  - id: default
+    name: default
+    final: true
+    disabled: false
+    pipeline: "main"
+    description: ""
+    enableOutputExpression: false
+    filter: "true"
+    clones: []
+    output: default

@@ -1,0 +1,71 @@
+output: default
+streamtags: []
+asyncFuncTimeout: 1000
+functions:
+- id: eval
+  filter: 'true'
+  disabled: false
+  conf:
+    add:
+    - disabled: false
+      name: stage
+      value: '''parent'''
+- id: eval
+  filter: 'true'
+  conf:
+    add:
+    - name: __crblpacker_inc_0
+      value: '!!(hostname!=null)'
+- id: eval
+  filter: __crblpacker_inc_0 && (true)
+  disabled: false
+  conf:
+    add:
+    - disabled: false
+      name: normalized
+      value: 'true'
+- id: lookup
+  filter: __crblpacker_inc_0 && (true)
+  disabled: false
+  conf:
+    matchMode: exact
+    matchType: specific
+    reload:
+      type: never
+    file: leaf__hosts.csv
+    inFields:
+    - eventField: hostname
+      lookupField: hostname
+    outFields:
+    - lookupField: owner
+      eventField: owner
+    addToEvent: false
+    ignoreCase: false
+  groupId: leaf__normalize__g1
+- id: chain
+  filter: __crblpacker_inc_0 && (true)
+  disabled: false
+  conf:
+    processor: leaf__tag
+- id: lookup
+  filter: 'true'
+  disabled: false
+  conf:
+    matchMode: exact
+    matchType: specific
+    reload:
+      type: never
+    file: leaf__hosts.csv
+    inFields:
+    - eventField: hostname
+      lookupField: hostname
+    outFields:
+    - lookupField: owner
+      eventField: owner_parent
+    addToEvent: false
+    ignoreCase: false
+groups:
+  leaf__normalize__g1:
+    name: Enrich
+    description: ''
+    disabled: false

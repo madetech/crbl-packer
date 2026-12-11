@@ -1,0 +1,12 @@
+output: default
+streamtags: []
+asyncFuncTimeout: 1000
+functions:
+  - id: eval
+    filter: "true"
+    disabled: false
+    conf:
+      add:
+        - disabled: false
+          name: clash
+          value: "true"

@@ -1,0 +1,12 @@
+id: default
+routes:
+  - id: all
+    name: all
+    final: true
+    disabled: false
+    pipeline: "normalize"
+    description: ""
+    enableOutputExpression: false
+    filter: "true"
+    clones: []
+    output: default

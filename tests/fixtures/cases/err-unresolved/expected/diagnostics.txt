@@ -1,0 +1,3 @@
+error[unknown-alias] default/pipelines/main/conf.yml: cannot resolve reference `@nope/x`
+error[unknown-lookup] default/pipelines/main/conf.yml: cannot resolve reference `@leaf/missing.csv`
+error[unknown-pipeline] default/pipelines/main/conf.yml: cannot resolve reference `@leaf/nope`

@@ -1,0 +1,11 @@
+output: default
+streamtags: []
+functions:
+- id: eval
+  filter: 'true'
+  disabled: false
+  conf:
+    add:
+    - disabled: false
+      name: deep
+      value: '1'

@@ -1,0 +1,9 @@
+output: default
+streamtags: []
+asyncFuncTimeout: 1000
+functions:
+  - id: chain
+    filter: "true"
+    disabled: false
+    conf:
+      processor: "@dep/note"

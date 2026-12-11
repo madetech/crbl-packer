@@ -1,0 +1,27 @@
+output: default
+streamtags: []
+groups:
+  g1:
+    name: Group One
+    description: first group
+    disabled: false
+asyncFuncTimeout: 1000
+functions:
+- id: eval
+  filter: 'true'
+  disabled: false
+  conf:
+    add:
+    - disabled: false
+      name: inner_ran
+      value: 'true'
+  groupId: g1
+- id: eval
+  filter: 'true'
+  disabled: false
+  conf:
+    add:
+    - disabled: false
+      name: inner_final
+      value: 'true'
+  final: true

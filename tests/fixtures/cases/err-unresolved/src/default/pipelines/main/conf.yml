@@ -1,0 +1,31 @@
+output: default
+streamtags: []
+asyncFuncTimeout: 1000
+functions:
+  - id: chain
+    filter: "true"
+    disabled: false
+    conf:
+      processor: "@leaf/nope"
+  - id: chain
+    filter: "true"
+    disabled: false
+    conf:
+      processor: "@nope/x"
+  - id: lookup
+    filter: "true"
+    disabled: false
+    conf:
+      matchMode: exact
+      matchType: specific
+      reload:
+        type: never
+      file: "@leaf/missing.csv"
+      inFields:
+        - eventField: hostname
+          lookupField: hostname
+      outFields:
+        - lookupField: owner
+          eventField: owner
+      addToEvent: false
+      ignoreCase: false

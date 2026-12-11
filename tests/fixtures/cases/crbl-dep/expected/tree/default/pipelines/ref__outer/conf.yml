@@ -1,0 +1,45 @@
+output: default
+streamtags: []
+asyncFuncTimeout: 1000
+functions:
+- id: eval
+  filter: 'true'
+  disabled: false
+  conf:
+    add:
+    - disabled: false
+      name: outer_before
+      value: 'true'
+    - disabled: false
+      name: tag
+      value: C.vars.ref__env_tag
+- id: lookup
+  filter: 'true'
+  disabled: false
+  conf:
+    matchMode: exact
+    matchType: specific
+    reload:
+      type: never
+    file: ref__hosts.csv
+    inFields:
+    - eventField: host
+      lookupField: hostname
+    outFields:
+    - lookupField: owner
+      eventField: owner
+    addToEvent: false
+    ignoreCase: false
+- id: chain
+  filter: 'true'
+  disabled: false
+  conf:
+    processor: ref__inner
+- id: eval
+  filter: 'true'
+  disabled: false
+  conf:
+    add:
+    - disabled: false
+      name: outer_after
+      value: 'true'

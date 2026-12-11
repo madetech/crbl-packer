@@ -1,0 +1,4 @@
+leaf__env_tag:
+  type: string
+  value: '''prod'''
+  description: environment tag

@@ -1,0 +1,11 @@
+output: default
+streamtags: []
+asyncFuncTimeout: 1000
+functions:
+  - id: "@include"
+    filter: "true"
+    disabled: false
+    final: true
+    conf:
+      from: leaf
+      pipeline: normalize
