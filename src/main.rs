@@ -80,11 +80,11 @@ fn write_outputs(
     out: &Path,
     out_dir: Option<&Path>,
 ) -> anyhow::Result<()> {
-    tree.write_crbl(out)
-        .with_context(|| format!("writing {}", out.display()))?;
     if let Some(dir) = out_dir {
         tree.write_dir(dir)
             .with_context(|| format!("writing {}", dir.display()))?;
     }
+    tree.write_crbl(out)
+        .with_context(|| format!("writing {}", out.display()))?;
     Ok(())
 }

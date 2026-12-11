@@ -149,3 +149,21 @@ fn deny_warnings() {
         .stderr(predicate::str::contains("warning[unrewritten-name]"));
     assert!(!out.exists());
 }
+
+#[test]
+fn failed_out_dir_leaves_no_crbl() {
+    let (t, parent) = fixture(CHAIN, PLAIN);
+    let out = t.path().join("out.crbl");
+    let not_a_dir = t.path().join("file");
+    fs::write(&not_a_dir, "x").unwrap();
+    bin()
+        .arg("build")
+        .arg(&parent)
+        .arg("-o")
+        .arg(&out)
+        .arg("--out-dir")
+        .arg(&not_a_dir)
+        .assert()
+        .code(1);
+    assert!(!out.exists());
+}

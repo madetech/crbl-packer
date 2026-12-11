@@ -70,7 +70,7 @@ crbl-packer check <SRC> [--deny-warnings]
 - `check` validates and writes nothing.
 - Diagnostics go to stderr, one per line, sorted. Exit 0 on success; exit 1 on any error, on an IO
   error, or on a warning with `--deny-warnings`; exit 2 on bad usage. Nothing is written unless the
-  exit code is 0, and an existing `<OUT>` is left untouched on failure.
+  exit code is 0, and an existing `<OUT>` is left untouched on failure. The `.crbl` is written last, so a failed `--out-dir` write leaves no new `<OUT>`, though `<DIR>` may be partially written.
 
 ## Diagnostic codes
 
