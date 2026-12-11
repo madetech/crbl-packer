@@ -16,6 +16,32 @@ fn key(s: &str) -> Value {
     Value::String(s.to_owned())
 }
 
+/// Namespaces flags from a vendored pipeline's own earlier splicing.
+fn rename_flags(f: &mut Value, vid: &str) {
+    let to = format!("__crblpacker_inc_{vid}{SEP}");
+    let fix = |v: &mut Value| {
+        if let Value::String(s) = v {
+            *s = s.replace("__crblpacker_inc_", &to);
+        }
+    };
+    if let Some(v) = f.get_mut("filter") {
+        fix(v);
+    }
+    if let Some(adds) = f
+        .get_mut("conf")
+        .and_then(|c| c.get_mut("add"))
+        .and_then(Value::as_sequence_mut)
+    {
+        for a in adds {
+            for k in ["name", "value"] {
+                if let Some(v) = a.get_mut(k) {
+                    fix(v);
+                }
+            }
+        }
+    }
+}
+
 fn str_field<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     v.get(k).and_then(Value::as_str)
 }
@@ -29,6 +55,7 @@ struct Ctx<'a> {
     index: &'a DepIndex,
     out: &'a PackTree,
     parent_groups: BTreeSet<String>,
+    disabled_groups: BTreeSet<String>,
     added: Mapping,
     done: BTreeSet<String>,
 }
@@ -67,7 +94,14 @@ fn expand(ph: &Value, n: usize, cx: &mut Ctx, diags: &mut Diagnostics) -> Option
         }
     };
     let path = pipeline_conf(&vid);
-    let bytes = out.get(&path)?;
+    let Some(bytes) = out.get(&path) else {
+        diags.push(Diag::new(
+            Code::UnknownPipeline,
+            Some(file),
+            format!("{desc}: vendored pipeline `{vid}` has no conf.yml (`{path}` missing)"),
+        ));
+        return None;
+    };
     let dep = yaml::parse(bytes, &path, diags)?;
 
     // Group definitions, namespaced; checked against the parent's pre-splice groups.
@@ -115,6 +149,7 @@ fn expand(ph: &Value, n: usize, cx: &mut Ctx, diags: &mut Diagnostics) -> Option
     let funcs = dep.get("functions").and_then(Value::as_sequence);
     for f in funcs.into_iter().flatten() {
         let mut f = f.clone();
+        rename_flags(&mut f, &vid);
         if let Some(m) = f.as_mapping_mut() {
             if filter.is_some() {
                 let own = str_field(&Value::Mapping(m.clone()), "filter")
@@ -165,11 +200,22 @@ pub fn splice_includes(
         })
         .unwrap_or_default();
 
+    let disabled_groups: BTreeSet<String> = conf
+        .get("groups")
+        .and_then(Value::as_mapping)
+        .map(|g| {
+            g.iter()
+                .filter(|(_, v)| is_true(v, "disabled"))
+                .filter_map(|(k, _)| k.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
     let mut cx = Ctx {
         file,
         index,
         out,
         parent_groups,
+        disabled_groups,
         added: Mapping::new(),
         done: BTreeSet::new(),
     };
@@ -182,7 +228,9 @@ pub fn splice_includes(
         }
         let idx = n;
         n += 1;
-        if is_true(f, "disabled") {
+        let in_disabled_group =
+            str_field(f, "groupId").is_some_and(|g| cx.disabled_groups.contains(g));
+        if is_true(f, "disabled") || in_disabled_group {
             continue;
         }
         if let Some(r) = expand(f, idx, &mut cx, diags) {
@@ -269,6 +317,51 @@ mod tests {
         let keys: Vec<_> = g.keys().map(|k| k.as_str().unwrap()).collect();
         assert_eq!(keys, ["pg", "leaf__normalize__g1"]);
         assert_eq!(conf["groups"]["leaf__normalize__g1"]["name"], "Enrich");
+    }
+
+    #[test]
+    fn include_in_disabled_group_splices_nothing() {
+        let p = "groups: {pg: {name: P, disabled: true}}\nfunctions:\n- {id: \"@include\", groupId: pg, conf: {from: leaf, pipeline: normalize}}\n";
+        let (conf, changed, d) = run(p);
+        assert!(changed);
+        assert!(d.items.is_empty());
+        assert!(conf["functions"].as_sequence().unwrap().is_empty());
+        assert_eq!(conf["groups"].as_mapping().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn nested_flags_are_namespaced() {
+        let mut t = out();
+        let inner = "functions:\n\
+            - {id: eval, filter: \"true\", conf: {add: [{name: __crblpacker_inc_0, value: \"!!(A)\"}]}}\n\
+            - {id: eval, filter: \"__crblpacker_inc_0 && (x)\", conf: {add: [{name: k, value: \"__crblpacker_inc_0\"}]}}\n";
+        t.insert(pipeline_conf("leaf__normalize"), inner.as_bytes().to_vec());
+        let p = "functions:\n- {id: \"@include\", filter: B, conf: {from: leaf, pipeline: normalize}}\n";
+        let mut conf: Value = serde_yaml_ng::from_str(p).unwrap();
+        let mut d = Diagnostics::default();
+        splice_includes(&mut conf, "f", &index(), &t, &mut d);
+        let f = conf["functions"].as_sequence().unwrap();
+        assert_eq!(f[0]["conf"]["add"][0]["name"], "__crblpacker_inc_0");
+        let nm = "__crblpacker_inc_leaf__normalize__0";
+        assert_eq!(f[1]["conf"]["add"][0]["name"], nm);
+        assert_eq!(f[1]["filter"], "__crblpacker_inc_0 && (true)");
+        assert_eq!(
+            f[2]["filter"],
+            format!("__crblpacker_inc_0 && ({nm} && (x))")
+        );
+        assert_eq!(f[2]["conf"]["add"][0]["value"], nm);
+    }
+
+    #[test]
+    fn missing_vendored_conf_is_reported() {
+        let mut conf: Value = serde_yaml_ng::from_str(
+            "functions:\n- {id: \"@include\", conf: {from: leaf, pipeline: normalize}}\n",
+        )
+        .unwrap();
+        let mut d = Diagnostics::default();
+        splice_includes(&mut conf, "f", &index(), &PackTree::new(), &mut d);
+        assert_eq!(codes(&d), vec![Code::UnknownPipeline]);
+        assert!(d.items[0].message.contains("conf.yml"));
     }
 
     #[test]
