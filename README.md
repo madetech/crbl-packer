@@ -97,10 +97,33 @@ Diagnostics print as `error[code] file: message` or `warning[code] file: message
 ## Development
 
 ```
-cargo test                      # unit, integration (golden trees) and CLI tests
-cargo test --features e2e       # also imports built packs into a real Cribl (needs Docker)
-cargo clippy --all-targets -- -D warnings
+cargo test                                     # unit, build, CLI and golden tests (no Docker)
+UPDATE_GOLDEN=1 cargo test --test golden       # regenerate golden outputs, then review the diff
+cargo test --features e2e --test e2e -- --nocapture   # end-to-end against a real Cribl (needs Docker)
+cargo clippy --all-targets --all-features -- -D warnings
+cargo fmt --check
 ```
 
-The Cribl image used by the e2e tests is pinned in `tests/e2e/CRIBL_IMAGE`. The format
-assumptions the tool relies on are in `docs/cribl-format-notes.md`.
+**Golden tests** (`tests/golden.rs`) build every case in `tests/fixtures/cases/<case>/src` and
+compare the result with `expected/tree/` (the expanded pack) and `expected/diagnostics.txt`. They
+also check the `.crbl` is byte-reproducible. Each case's `package.json` `name` must equal its
+directory name, because the e2e harness uses it as the Cribl pack id.
+
+**End-to-end tests** (`tests/e2e.rs`, behind the `e2e` feature) start the Cribl image pinned in
+`tests/e2e/CRIBL_IMAGE` with testcontainers, so Docker must be running. One sequential test:
+
+- for each case with an `e2e/` directory (`parent-chain`, `parent-inline`, `nested`), builds the
+  pack, imports it, routes an HTTP source through `pack:<case>` to a webhook served by the test,
+  sends `e2e/input.ndjson` and compares what arrives with `e2e/expected.ndjson`. The comparison
+  ignores event order, Cribl's volatile fields (`_time`, `cribl*`, `__*`, `host`, `_raw`) and any
+  extra keys listed in `e2e/ignore.txt`. It also checks that no `__crblpacker*` field leaks out;
+- checks that `parent-chain` and `parent-inline` produce identical output (`@include` is
+  equivalent to Chain);
+- imports every other case whose golden output is a tree, to check Cribl accepts it.
+
+Failures are collected per scenario and reported together at the end. The container is removed
+when the test finishes, including on failure. A run takes about a minute once the image is
+pulled. CI runs the e2e job after the main test job.
+
+The format assumptions the tool relies on, and the REST calls the harness makes, are in
+`docs/cribl-format-notes.md`.
