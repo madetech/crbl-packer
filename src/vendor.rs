@@ -215,7 +215,15 @@ pub fn vendor(
             Some(b) => match yaml::parse(b, path, diags) {
                 Some(Value::Mapping(m)) => m,
                 Some(Value::Null) => Mapping::new(),
-                _ => continue, // never clobber an unreadable parent file
+                Some(_) => {
+                    diags.push(Diag::new(
+                        Code::YamlInvalid,
+                        Some(path),
+                        "expected a mapping",
+                    ));
+                    continue;
+                }
+                None => continue, // parse error already reported; never clobber the parent
             },
         };
         let mut added = false;
@@ -438,5 +446,65 @@ mod tests {
             .find(|i| i.code == Code::YamlInvalid)
             .unwrap();
         assert_eq!(e.file.as_deref(), Some("default/pipelines/tag/conf.yml"));
+    }
+
+    fn count(d: &Diagnostics, c: Code) -> usize {
+        d.items.iter().filter(|i| i.code == c).count()
+    }
+
+    #[test]
+    fn prefixed_file_collisions_keep_parent() {
+        let mut out = PackTree::new();
+        for p in [
+            "data/lookups/leaf__hosts.csv",
+            "data/lookups/leaf__hosts.yml",
+            "default/schemas/leaf__s1.json",
+        ] {
+            out.insert(p, b"PARENT".to_vec());
+        }
+        let mut dep = dep();
+        dep.insert("default/schemas/s1.json", b"{}".to_vec());
+        let mut d = Diagnostics::default();
+        vendor(&dep, "leaf", &mut out, &mut d);
+        assert_eq!(count(&d, Code::Collision), 3);
+        for p in [
+            "data/lookups/leaf__hosts.csv",
+            "data/lookups/leaf__hosts.yml",
+            "default/schemas/leaf__s1.json",
+        ] {
+            assert_eq!(out.get(p), Some(&b"PARENT"[..]));
+        }
+    }
+
+    #[test]
+    fn schema_key_collision_is_error() {
+        let mut dep = PackTree::new();
+        dep.insert("default/schemas.yml", b"s1: {a: 1}\ns2: {a: 2}\n".to_vec());
+        let mut out = PackTree::new();
+        out.insert("default/schemas.yml", b"leaf__s1: {a: 9}\n".to_vec());
+        let mut d = Diagnostics::default();
+        vendor(&dep, "leaf", &mut out, &mut d);
+        assert_eq!(count(&d, Code::Collision), 1);
+        let s = yml(&out, "default/schemas.yml");
+        assert_eq!(s["leaf__s1"]["a"], 9);
+        assert_eq!(s["leaf__s2"]["a"], 2);
+    }
+
+    #[test]
+    fn unusable_parent_keyed_file_is_diagnosed_and_kept() {
+        for (bad, n_invalid) in [(&b"- a\n- b\n"[..], 1), (&b"a: ["[..], 1)] {
+            let mut out = PackTree::new();
+            out.insert("default/vars.yml", bad.to_vec());
+            let mut d = Diagnostics::default();
+            vendor(&dep(), "leaf", &mut out, &mut d);
+            assert_eq!(count(&d, Code::YamlInvalid), n_invalid);
+            let e = d
+                .items
+                .iter()
+                .find(|i| i.code == Code::YamlInvalid)
+                .unwrap();
+            assert_eq!(e.file.as_deref(), Some("default/vars.yml"));
+            assert_eq!(out.get("default/vars.yml"), Some(bad));
+        }
     }
 }
