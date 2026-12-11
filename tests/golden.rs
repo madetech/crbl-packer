@@ -114,6 +114,24 @@ fn run_case(name: &str) {
     assert!(a == b, "{name}: .crbl output is not reproducible");
 }
 
+/// Cribl derives the pack id from package.json `name`, and the e2e harness
+/// addresses packs by case name, so the two must match.
+#[test]
+fn package_names_match_case_names() {
+    let mut checked = 0;
+    for e in std::fs::read_dir(cases_dir()).unwrap() {
+        let dir = e.unwrap().path();
+        let Ok(bytes) = std::fs::read(dir.join("src/package.json")) else {
+            continue;
+        };
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let case = dir.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(v["name"].as_str(), Some(case.as_str()), "case {case}");
+        checked += 1;
+    }
+    assert!(checked >= 9, "expected at least 9 cases, saw {checked}");
+}
+
 macro_rules! golden {
     ($t:ident, $n:literal) => {
         #[test]
