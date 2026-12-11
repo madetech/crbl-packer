@@ -1,3 +1,4 @@
+pub mod catalogue;
 pub mod diag;
 pub mod layout;
 pub mod manifest;
