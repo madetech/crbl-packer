@@ -164,6 +164,9 @@ that wasn't rewritten produces a warning, never a silent miss.
   (unique) vendored pipeline id. Double-underscore fields are Cribl-internal and not sent to
   destinations. (Avoids re-evaluating the filter after spliced functions mutate fields it reads.)
   Note: the name was changed from `__crblpacker_inc_<n>` so it is unique pack-wide.
+  Scalar filters are stringified (`false` → `"false"`); only an absent filter or `"true"` is
+  unfiltered. The composed expressions put the inner filter on its own line (`!!(\n<f>\n)`,
+  `&& (\n<f>\n)`) so a trailing `//` comment cannot swallow the closing paren.
 - Function groups in the spliced pipeline → group IDs prefixed and added to the parent's `groups`.
   Placeholder `groupId`, if set, applies to spliced functions that have no group of their own.
 - `final` flags are kept as-is. Per Cribl Chain docs, `final` inside a chained pipeline already

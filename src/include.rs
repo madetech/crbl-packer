@@ -22,6 +22,18 @@ fn str_field<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     v.get(k).and_then(Value::as_str)
 }
 
+/// A function's `filter` as expression text: scalars are stringified (`false` -> `"false"`);
+/// `Ok(None)` if absent or null; `Err` for a sequence, mapping or tagged value.
+fn filter_text(f: &Value) -> Result<Option<String>, ()> {
+    match f.get("filter") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(Value::Bool(b)) => Ok(Some(b.to_string())),
+        Some(Value::Number(n)) => Ok(Some(n.to_string())),
+        Some(_) => Err(()),
+    }
+}
+
 fn is_true(v: &Value, k: &str) -> bool {
     v.get(k).and_then(Value::as_bool) == Some(true)
 }
@@ -102,22 +114,31 @@ fn expand(ph: &Value, n: usize, cx: &mut Ctx, diags: &mut Diagnostics) -> Option
     }
 
     let ph_group = str_field(ph, "groupId");
-    let filter = match str_field(ph, "filter") {
-        None | Some("true") => None,
-        Some(f) => Some(f),
+    // Only an absent filter or `true` is unfiltered.
+    let filter = match filter_text(ph) {
+        Ok(f) => f.filter(|f| f != "true"),
+        Err(()) => {
+            diags.push(Diag::new(
+                Code::MalformedRef,
+                Some(file),
+                format!("{desc} has a non-scalar `filter`"),
+            ));
+            return None;
+        }
     };
     // Unique pack-wide: the host pipeline id is unique, and `vendor()` prefixes the alias.
     // Read via `__e[...]` because ids and aliases may contain `-`.
     let flag = format!("{FLAG_PREFIX}{}{SEP}{n}", cx.host);
     let flag_ref = format!("__e['{flag}']");
     let mut res = Vec::new();
-    if let Some(f) = filter {
+    if let Some(f) = &filter {
         let mut ev = Mapping::new();
         ev.insert(key("id"), key("eval"));
         ev.insert(key("filter"), key("true"));
         let mut add = Mapping::new();
         add.insert(key("name"), key(&flag));
-        add.insert(key("value"), key(&format!("!!({f})")));
+        // Newlines so a trailing `//` comment in the filter cannot swallow the `)`.
+        add.insert(key("value"), key(&format!("!!(\n{f}\n)")));
         let mut conf = Mapping::new();
         conf.insert(key("add"), Value::Sequence(vec![Value::Mapping(add)]));
         ev.insert(key("conf"), Value::Mapping(conf));
@@ -127,15 +148,23 @@ fn expand(ph: &Value, n: usize, cx: &mut Ctx, diags: &mut Diagnostics) -> Option
         res.push(Value::Mapping(ev));
     }
     let funcs = dep.get("functions").and_then(Value::as_sequence);
-    for f in funcs.into_iter().flatten() {
+    for (i, f) in funcs.into_iter().flatten().enumerate() {
         let mut f = f.clone();
-        if let Some(m) = f.as_mapping_mut() {
-            if filter.is_some() {
-                let own = str_field(&Value::Mapping(m.clone()), "filter")
-                    .unwrap_or("true")
-                    .to_owned();
-                m.insert(key("filter"), key(&format!("{flag_ref} && ({own})")));
+        if filter.is_some() {
+            let Ok(own) = filter_text(&f) else {
+                diags.push(Diag::new(
+                    Code::MalformedRef,
+                    Some(file),
+                    format!("{desc}: function #{i} of `{vid}` has a non-scalar `filter`"),
+                ));
+                return None;
+            };
+            let own = own.unwrap_or_else(|| "true".to_owned());
+            if let Some(m) = f.as_mapping_mut() {
+                m.insert(key("filter"), key(&format!("{flag_ref} && (\n{own}\n)")));
             }
+        }
+        if let Some(m) = f.as_mapping_mut() {
             let gid = m.get("groupId").and_then(Value::as_str).map(str::to_owned);
             match (gid, ph_group) {
                 (Some(g), _) => {
@@ -289,11 +318,11 @@ mod tests {
         assert_eq!(f[3]["groupId"], "pg");
         let add = &f[3]["conf"]["add"][0];
         assert_eq!(add["name"], "__crblpacker_inc_main__2");
-        assert_eq!(add["value"], "!!(hostname!=null)");
+        assert_eq!(add["value"], "!!(\nhostname!=null\n)");
         let flag = "__e['__crblpacker_inc_main__2']";
-        assert_eq!(f[4]["filter"], format!("{flag} && (true)"));
+        assert_eq!(f[4]["filter"], format!("{flag} && (\ntrue\n)"));
         assert_eq!(f[4]["groupId"], "pg");
-        assert_eq!(f[5]["filter"], format!("{flag} && (x>1)"));
+        assert_eq!(f[5]["filter"], format!("{flag} && (\nx>1\n)"));
         assert_eq!(f[5]["groupId"], "leaf__normalize__g1");
         let g = conf["groups"].as_mapping().unwrap();
         let keys: Vec<_> = g.keys().map(|k| k.as_str().unwrap()).collect();
@@ -330,8 +359,11 @@ mod tests {
         let host = "__e['__crblpacker_inc_main__0']";
         assert_eq!(f[0]["conf"]["add"][0]["name"], "__crblpacker_inc_main__0");
         assert_eq!(f[1]["conf"]["add"][0]["name"], own);
-        assert_eq!(f[1]["filter"], format!("{host} && (true)"));
-        assert_eq!(f[2]["filter"], format!("{host} && (__e['{own}'] && (x))"));
+        assert_eq!(f[1]["filter"], format!("{host} && (\ntrue\n)"));
+        assert_eq!(
+            f[2]["filter"],
+            format!("{host} && (\n__e['{own}'] && (x)\n)")
+        );
         assert_eq!(f[2]["conf"]["add"][0]["value"], own);
     }
 
@@ -345,6 +377,81 @@ mod tests {
             let name = &conf["functions"][0]["conf"]["add"][0]["name"];
             assert_eq!(name, &Value::from(format!("__crblpacker_inc_{host}__0")));
         }
+    }
+
+    fn one(filter: &str) -> (Value, Diagnostics) {
+        let p = format!(
+            "functions:\n- {{id: \"@include\", filter: {filter}, conf: {{from: leaf, pipeline: normalize}}}}\n"
+        );
+        let (conf, _, d) = run(&p);
+        (conf, d)
+    }
+
+    #[test]
+    fn scalar_placeholder_filters_are_stringified() {
+        for (yaml, text) in [
+            ("false", "false"),
+            ("0", "0"),
+            ("1.5", "1.5"),
+            ("'x==1'", "x==1"),
+        ] {
+            let (conf, d) = one(yaml);
+            assert!(d.items.is_empty(), "{yaml}: {:?}", d.items);
+            let f = conf["functions"].as_sequence().unwrap();
+            assert_eq!(f.len(), 3, "{yaml}: guard eval plus two spliced functions");
+            assert_eq!(
+                f[0]["conf"]["add"][0]["value"],
+                Value::from(format!("!!(\n{text}\n)")),
+                "{yaml}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_absent_or_true_filter_is_unfiltered() {
+        for yaml in ["true", "'true'", "null"] {
+            let (conf, d) = one(yaml);
+            assert!(d.items.is_empty(), "{yaml}: {:?}", d.items);
+            let f = conf["functions"].as_sequence().unwrap();
+            assert_eq!(f.len(), 2, "{yaml}: no guard eval");
+            assert_eq!(f[0]["filter"], "true");
+        }
+    }
+
+    #[test]
+    fn non_scalar_placeholder_filter_is_malformed() {
+        let (conf, d) = one("[a]");
+        assert_eq!(codes(&d), vec![Code::MalformedRef]);
+        assert!(conf["functions"].as_sequence().unwrap().is_empty());
+    }
+
+    #[test]
+    fn spliced_function_scalar_filter_is_kept_false() {
+        let mut t = out();
+        t.insert(
+            pipeline_conf("leaf__normalize"),
+            b"functions:\n- {id: eval, filter: false, final: true, conf: {}}\n- {id: eval, filter: 2, conf: {}}\n- {id: eval, conf: {}}\n".to_vec(),
+        );
+        let p = "functions:\n- {id: \"@include\", filter: B, conf: {from: leaf, pipeline: normalize}}\n";
+        let mut conf: Value = serde_yaml_ng::from_str(p).unwrap();
+        let mut d = Diagnostics::default();
+        splice_includes(&mut conf, "f", "main", &index(), &t, &mut d);
+        assert!(d.items.is_empty(), "{:?}", d.items);
+        let f = conf["functions"].as_sequence().unwrap();
+        let flag = "__e['__crblpacker_inc_main__0']";
+        assert_eq!(
+            f[1]["filter"],
+            Value::from(format!("{flag} && (\nfalse\n)"))
+        );
+        assert_eq!(f[2]["filter"], Value::from(format!("{flag} && (\n2\n)")));
+        assert_eq!(f[3]["filter"], Value::from(format!("{flag} && (\ntrue\n)")));
+    }
+
+    #[test]
+    fn trailing_line_comment_cannot_swallow_paren() {
+        let (conf, _) = one("\"x==1 // note\"");
+        let f = conf["functions"].as_sequence().unwrap();
+        assert_eq!(f[0]["conf"]["add"][0]["value"], "!!(\nx==1 // note\n)");
     }
 
     #[test]
