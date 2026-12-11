@@ -64,9 +64,9 @@ flag is unique across the pack. A disabled placeholder is dropped.
 
 becomes `file: common__hosts.csv`, checked against the vendored lookups.
 
-Chain and `@include` also work in `route.yml`'s `pipeline` field (chain form). References to a
-dependency's vars, parsers, regexes or schemas, and anything inside JS expressions, are not
-rewritten in v1.
+In `route.yml`, only the `@alias/pipeline` form works in a route's `pipeline` field; `@include`
+is a function and cannot appear there. References to a dependency's vars, parsers, regexes or
+schemas, and anything inside JS expressions, are not rewritten in v1.
 
 ## CLI
 
@@ -119,8 +119,9 @@ cargo fmt --check
 ```
 
 **Golden tests** (`tests/golden.rs`) build every case in `tests/fixtures/cases/<case>/src` and
-compare the result with `expected/tree/` (the expanded pack) and `expected/diagnostics.txt`. They
-also check the `.crbl` is byte-reproducible. Each case's `package.json` `name` must equal its
+compare the result with `expected/tree/` (the expanded pack) and `expected/diagnostics.txt`.
+`expected/` is fully generated: `UPDATE_GOLDEN=1` deletes and rewrites it. They also check the
+`.crbl` is byte-reproducible. Each case's `package.json` `name` must equal its
 directory name, because the e2e harness uses it as the Cribl pack id.
 
 **End-to-end tests** (`tests/e2e.rs`, behind the `e2e` feature) start the Cribl image pinned in
@@ -138,8 +139,9 @@ directory name, because the e2e harness uses it as the Cribl pack id.
 - imports every other case whose golden output is a tree, to check Cribl accepts it.
 
 Failures are collected per scenario and reported together at the end. The container is removed
-when the test finishes, including on failure. A run takes about a minute once the image is
-pulled. CI runs the e2e job after the main test job.
+when the test finishes, including when it fails or panics; if the process is killed outright
+(e.g. SIGKILL), cleanup relies on the testcontainers reaper. A run takes about a minute and a
+half once the image is pulled. CI runs the e2e job after the main test job.
 
 The format assumptions the tool relies on, and the REST calls the harness makes, are in
 `docs/cribl-format-notes.md`.

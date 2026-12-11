@@ -1,1 +1,1 @@
-error[collision] default/pipelines/leaf__tag/conf.yml: [dep leaf] `default/pipelines/leaf__tag/conf.yml` already exists in the output; dependency asset skipped
+error[collision] default/pipelines/leaf__tag/conf.yml: [dep leaf] already exists in the output; dependency asset skipped

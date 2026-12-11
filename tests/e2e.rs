@@ -109,6 +109,8 @@ fn behaviour(cribl: &Cribl, listener: &Listener, case: &str) -> Result<Vec<Value
             println!("  {case} <- {e}");
         }
         compare(&actual, &expected, &ignore)?;
+        // Defence in depth: Cribl strips `__*` fields at the destination anyway, so this can
+        // hardly fire; the golden trees are the real guard on what the flags look like.
         let leaked: Vec<&Value> = actual
             .iter()
             .filter(|e| {

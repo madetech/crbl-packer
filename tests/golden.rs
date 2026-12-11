@@ -1,5 +1,7 @@
 //! Golden tests: build each fixture pack and compare with `expected/`.
 //! Regenerate with `UPDATE_GOLDEN=1 cargo test --test golden` and review the diff.
+//! Each case's `expected/` is fully generated: an update deletes and rewrites it, so never
+//! hand-edit files there (hand-written e2e events live in `e2e/`).
 
 use crbl_packer::build_pack;
 use crbl_packer::tree::PackTree;
@@ -55,7 +57,7 @@ fn run_case(name: &str) {
     let case = cases_dir().join(name);
     let src = case.join("src");
     let expected = case.join("expected");
-    let update = std::env::var_os("UPDATE_GOLDEN").is_some();
+    let update = std::env::var("UPDATE_GOLDEN").as_deref() == Ok("1");
 
     let result = build_pack(&src);
     let diag_text = result

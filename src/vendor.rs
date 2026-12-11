@@ -27,18 +27,20 @@ pub struct VendoredDep {
     pub lookups: BTreeSet<String>,
 }
 
-fn collision(diags: &mut Diagnostics, what: &str) {
+/// `key` is set for a keyed-YAML entry; otherwise the whole `file` collided.
+fn collision(diags: &mut Diagnostics, file: &str, key: Option<&str>) {
+    let what = key.map_or_else(String::new, |k| format!("key `{k}` "));
     diags.push(Diag::new(
         Code::Collision,
-        Some(what),
-        format!("`{what}` already exists in the output; dependency asset skipped"),
+        Some(file),
+        format!("{what}already exists in the output; dependency asset skipped"),
     ));
 }
 
 /// Inserts without ever overwriting; reports a Collision instead.
 fn put(out: &mut PackTree, path: String, bytes: Vec<u8>, diags: &mut Diagnostics) {
     if out.contains(&path) {
-        collision(diags, &path);
+        collision(diags, &path, None);
     } else {
         out.insert(path, bytes);
     }
@@ -184,7 +186,7 @@ pub fn vendor(
                 out.insert(p, b);
             }
         } else {
-            clashes.into_iter().for_each(|p| collision(diags, p));
+            clashes.into_iter().for_each(|p| collision(diags, p, None));
         }
     }
 
@@ -245,7 +247,7 @@ pub fn vendor(
                 continue;
             };
             if parent.contains_key(key.as_str()) {
-                collision(diags, &format!("{path}: {key}"));
+                collision(diags, path, Some(&key));
                 continue;
             }
             match path {
@@ -461,6 +463,31 @@ mod tests {
         assert_eq!(
             out.get("default/pipelines/leaf__tag/conf.yml"),
             Some(&b"PARENT"[..])
+        );
+    }
+
+    #[test]
+    fn collision_messages_do_not_repeat_the_file() {
+        let mut out = PackTree::new();
+        out.insert("default/pipelines/leaf__tag/conf.yml", b"P".to_vec());
+        out.insert(
+            "default/vars.yml",
+            b"leaf__env_tag:\n  type: string\n  value: \"'mine'\"\n".to_vec(),
+        );
+        let mut d = Diagnostics::default();
+        vendor(&dep(), "leaf", &mut out, &mut d);
+        let lines: Vec<String> = d
+            .items
+            .iter()
+            .filter(|i| i.code == Code::Collision)
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "error[collision] default/pipelines/leaf__tag/conf.yml: already exists in the output; dependency asset skipped",
+                "error[collision] default/vars.yml: key `leaf__env_tag` already exists in the output; dependency asset skipped",
+            ]
         );
     }
 
