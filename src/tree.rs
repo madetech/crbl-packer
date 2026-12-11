@@ -42,7 +42,8 @@ impl PackTree {
         }
     }
 
-    /// Reads all files under `path`, skipping `.git/` and `.DS_Store`.
+    /// Reads all files under `path`, skipping dot-entries at any depth (`.git/`, `.github/`,
+    /// `.gitignore`, `.DS_Store`, ...).
     pub fn from_dir(path: &Path) -> Result<Self, TreeError> {
         let mut tree = Self::new();
         walk(path, "", &mut tree)?;
@@ -200,7 +201,7 @@ fn walk(dir: &Path, prefix: &str, tree: &mut PackTree) -> Result<(), TreeError> 
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name == ".git" || name == ".DS_Store" {
+        if name.starts_with('.') {
             continue;
         }
         let path = entry.path();

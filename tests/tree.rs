@@ -177,3 +177,28 @@ fn write_dir_rejects_unsafe_keys() {
         assert!(t.write_dir(dir.path()).is_err(), "{name}");
     }
 }
+
+#[test]
+fn from_dir_skips_dot_entries_at_any_depth() {
+    let dir = tempfile::tempdir().unwrap();
+    for p in [
+        ".git/HEAD",
+        ".github/workflows/ci.yml",
+        ".gitignore",
+        ".DS_Store",
+        "default/.DS_Store",
+        "default/pipelines/.hidden/conf.yml",
+        "default/pipelines/main/.conf.yml.swp",
+        "default/pipelines/main/conf.yml",
+        "package.json",
+    ] {
+        let f = dir.path().join(p);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, "x").unwrap();
+    }
+    let t = PackTree::from_dir(dir.path()).unwrap();
+    assert_eq!(
+        t.paths().collect::<Vec<_>>(),
+        ["default/pipelines/main/conf.yml", "package.json"]
+    );
+}

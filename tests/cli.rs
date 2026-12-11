@@ -167,3 +167,59 @@ fn failed_out_dir_leaves_no_crbl() {
         .code(1);
     assert!(!out.exists());
 }
+
+/// Output paths inside <SRC> would be packed into the next build, so they are refused.
+#[test]
+fn outputs_inside_src_are_rejected() {
+    let (t, parent) = fixture(CHAIN, PLAIN);
+    let outside = t.path().join("out.crbl");
+    let cases: Vec<Vec<std::ffi::OsString>> = vec![
+        vec!["-o".into(), parent.join("out.crbl").into()],
+        vec!["-o".into(), parent.join("new/dir/out.crbl").into()],
+        vec!["-o".into(), parent.join("../parent/out.crbl").into()],
+        vec![
+            "-o".into(),
+            outside.clone().into(),
+            "--out-dir".into(),
+            parent.join("expanded").into(),
+        ],
+        vec![
+            "-o".into(),
+            outside.clone().into(),
+            "--out-dir".into(),
+            parent.clone().into(),
+        ],
+    ];
+    let before = PackTree::from_dir(&parent).unwrap();
+    for args in cases {
+        bin()
+            .arg("build")
+            .arg(&parent)
+            .args(&args)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("inside the source directory"));
+        assert!(!outside.exists(), "{args:?}");
+        assert_eq!(PackTree::from_dir(&parent).unwrap(), before, "{args:?}");
+        assert!(!parent.join("expanded").exists());
+        assert!(!parent.join("new").exists());
+    }
+}
+
+#[test]
+fn outputs_beside_src_are_allowed() {
+    let (t, parent) = fixture(CHAIN, PLAIN);
+    // `parent2` shares a string prefix with `parent` but is not inside it.
+    let sib = t.path().join("parent2");
+    fs::create_dir_all(&sib).unwrap();
+    bin()
+        .arg("build")
+        .arg(&parent)
+        .arg("-o")
+        .arg(sib.join("out.crbl"))
+        .arg("--out-dir")
+        .arg(t.path().join("parent-expanded"))
+        .assert()
+        .success();
+    assert!(sib.join("out.crbl").exists());
+}

@@ -61,6 +61,12 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         } => (src, Some(out), out_dir, deny_warnings),
         Command::Check { src, deny_warnings } => (src, None, None, deny_warnings),
     };
+    let outputs = [("-o", out.as_deref()), ("--out-dir", out_dir.as_deref())];
+    for (flag, path) in outputs {
+        if let Some(path) = path {
+            reject_inside(&src, flag, path)?;
+        }
+    }
     let result = build_pack(&src);
     for line in result.diags.sorted_lines() {
         eprintln!("{line}");
@@ -73,6 +79,41 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         println!("wrote {}", out.display());
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// `p` made absolute and canonical even if it does not exist yet: the deepest existing
+/// ancestor is canonicalised and the missing components are appended.
+fn resolve(p: &Path) -> anyhow::Result<PathBuf> {
+    let abs = std::path::absolute(p).with_context(|| format!("resolving {}", p.display()))?;
+    let mut base = abs.as_path();
+    let mut missing = Vec::new();
+    loop {
+        if let Ok(c) = base.canonicalize() {
+            return Ok(missing.iter().rev().fold(c, |acc, m| acc.join(m)));
+        }
+        match (base.file_name(), base.parent()) {
+            (Some(name), Some(parent)) => {
+                missing.push(name.to_owned());
+                base = parent;
+            }
+            _ => return Ok(abs),
+        }
+    }
+}
+
+/// Refuses an output path inside `src`, which the next build would pack.
+fn reject_inside(src: &Path, flag: &str, path: &Path) -> anyhow::Result<()> {
+    let Ok(src_canon) = src.canonicalize() else {
+        return Ok(()); // the build reports an unreadable source
+    };
+    if resolve(path)?.starts_with(&src_canon) {
+        anyhow::bail!(
+            "{flag} {} is inside the source directory {}; it would be packed into the next build",
+            path.display(),
+            src.display()
+        );
+    }
+    Ok(())
 }
 
 fn write_outputs(

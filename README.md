@@ -76,6 +76,10 @@ crbl-packer check <SRC> [--deny-warnings]
 
 - `build` writes `<OUT>` atomically and prints `wrote <OUT>`. `--out-dir` also writes the expanded
   pack tree into `<DIR>` (existing files there are left alone).
+- `<OUT>` and `<DIR>` must not be inside `<SRC>` (the next build would pack them): such a path is
+  refused with exit 1 before anything is built or written.
+- Dot-entries at any depth in a pack source (`.git/`, `.github/`, `.gitignore`, `.DS_Store`, ...)
+  are ignored.
 - `check` validates and writes nothing.
 - Diagnostics go to stderr, one per line, sorted. Exit 0 on success; exit 1 on any error, on an IO
   error, or on a warning with `--deny-warnings`; exit 2 on bad usage. Nothing is written unless the
