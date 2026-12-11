@@ -1,0 +1,19 @@
+[package]
+name = "crbl-packer"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+flate2 = "1.1.11"
+tar = "0.4.46"
+thiserror = "2.0.21"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[[bin]]
+name = "crbl-packer"
+path = "src/main.rs"
+
+[features]
+e2e = []
