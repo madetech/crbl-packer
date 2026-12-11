@@ -110,8 +110,8 @@ fn collect_strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
 
 /// Rewrites one pipeline conf in place: STRUCTURED fields exactly; every other string under
 /// `functions[*].filter` and `functions[*].conf` via `rewrite_expr`; never touches `description`.
-/// Then warns for any remaining occurrence of an old lookup filename that is not part of its
-/// new (prefixed) name.
+/// Then warns for any remaining occurrence of an old lookup filename that is not part of a
+/// longer name (such as its new, prefixed name).
 pub fn rewrite_pipeline(conf: &mut Value, r: &Renames, file: &str, diags: &mut Diagnostics) {
     let Some(funcs) = conf.get_mut("functions").and_then(Value::as_sequence_mut) else {
         return;
@@ -151,12 +151,14 @@ pub fn rewrite_pipeline(conf: &mut Value, r: &Renames, file: &str, diags: &mut D
             }
         }
     }
+    // An occurrence counts only at the start of a name: not preceded by a name character. This
+    // also skips the tail of the rewritten name (`leaf__hosts.csv`).
+    let name_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-');
     let mut warned = BTreeSet::new();
-    for (old, new) in &r.lookups {
-        let prefix = new.strip_suffix(old.as_str()).unwrap_or("");
+    for old in r.lookups.keys() {
         let stray = strings.iter().any(|s| {
             s.match_indices(old.as_str())
-                .any(|(i, _)| prefix.is_empty() || !s[..i].ends_with(prefix))
+                .any(|(i, _)| !s[..i].chars().next_back().is_some_and(name_char))
         });
         if stray && warned.insert(old.clone()) {
             diags.push(Diag::new(
@@ -247,6 +249,38 @@ mod tests {
         assert_eq!(d.items[0].code, Code::UnrewrittenName);
         assert_eq!(d.items[0].file.as_deref(), Some("f.yml"));
         assert!(d.items[0].message.contains("hosts.csv"));
+    }
+
+    #[test]
+    fn lookup_name_inside_another_name_is_not_stray() {
+        let mut r = renames();
+        r.lookups
+            .insert("bad_hosts.csv".into(), "leaf__bad_hosts.csv".into());
+        let mut c = conf(
+            "functions:\n- {id: lookup, conf: {file: bad_hosts.csv}}\n- id: eval\n  conf:\n    add:\n    - {name: n, value: \"C.Lookup('my-hosts.csv') || C.Lookup('x.hosts.csv')\"}\n",
+        );
+        let mut d = Diagnostics::default();
+        rewrite_pipeline(&mut c, &r, "f.yml", &mut d);
+        assert_eq!(c["functions"][0]["conf"]["file"], "leaf__bad_hosts.csv");
+        assert!(d.items.is_empty(), "{:?}", d.items);
+    }
+
+    #[test]
+    fn stray_lookup_name_after_separator_still_warns() {
+        for v in [
+            "hosts.csv",
+            "'see hosts.csv'",
+            "/tmp/hosts.csv",
+            "x=hosts.csv",
+        ] {
+            let y = format!(
+                "functions:\n- id: eval\n  conf:\n    add:\n    - {{name: n, value: \"{v}\"}}\n"
+            );
+            let mut c = conf(&y);
+            let mut d = Diagnostics::default();
+            rewrite_pipeline(&mut c, &renames(), "f.yml", &mut d);
+            assert_eq!(d.items.len(), 1, "{v}");
+        }
     }
 
     #[test]
