@@ -1,6 +1,8 @@
 //! All pack path constants (see docs/cribl-format-notes.md sections 1 and 2).
 
 pub const MANIFEST: &str = "crbl-packer.yml";
+/// A misnamed manifest: reported as an error, never copied.
+pub const MANIFEST_MISNAMED: &str = "crbl-packer.yaml";
 pub const SEP: &str = "__";
 pub const PIPELINES_DIR: &str = "default/pipelines/";
 pub const ROUTES: &str = "default/pipelines/route.yml";

@@ -15,7 +15,12 @@ deps:
     path: ../common-pack      # directory or .crbl, relative to this file
 ```
 
-Aliases are lowercase letters, digits, `-` and single `_` (no `__`). Everything from a dependency
+The file must be named `crbl-packer.yml`; a `crbl-packer.yaml` is a `manifest-invalid` error. A pack
+without a manifest has no dependencies, so any `@alias/...` reference or `@include` in it is an
+`unknown-alias` error.
+
+Aliases are lowercase letters, digits, `-` and `_`; they must start and end with a letter or digit
+(no leading or trailing `-`/`_`) and must not contain `__`. Everything from a dependency
 is vendored with its names prefixed `<alias>__`, so `normalize` in `common` becomes
 `common__normalize`. Dependencies may have their own manifests (nested prefixes).
 
@@ -76,7 +81,7 @@ crbl-packer check <SRC> [--deny-warnings]
 
 | Code | Severity | Meaning |
 |---|---|---|
-| `manifest-invalid` | error | `crbl-packer.yml` fails to parse or has unknown keys |
+| `manifest-invalid` | error | `crbl-packer.yml` has unknown keys or the wrong shape, or the manifest is misnamed `crbl-packer.yaml` (a YAML parse failure is `yaml-invalid`) |
 | `invalid-alias` | error | alias breaks the naming rules |
 | `dep-not-found` | error | dependency path does not exist |
 | `dep-invalid` | error | dependency is not a readable pack dir or `.crbl` |

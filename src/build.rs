@@ -8,8 +8,8 @@ use serde_yaml_ng::Value;
 use crate::catalogue::STRUCTURED;
 use crate::diag::{Code, Diag, Diagnostics};
 use crate::include::PLACEHOLDER_ID;
-use crate::layout::{MANIFEST, ROUTES, pipeline_id_of};
-use crate::manifest::parse_manifest;
+use crate::layout::{MANIFEST, MANIFEST_MISNAMED, ROUTES, pipeline_id_of};
+use crate::manifest::{Manifest, parse_manifest};
 use crate::resolve::{DepIndex, resolve_parent};
 use crate::tree::{PackTree, TreeError};
 use crate::vendor::vendor;
@@ -55,18 +55,27 @@ fn build_inner(src: &Path, stack: &mut Vec<PathBuf>) -> BuildResult {
         ));
         return failed(diags);
     }
-    let tree = match PackTree::load(src) {
+    let mut tree = match PackTree::load(src) {
         Ok(t) => t,
         Err(e) => {
             diags.push(Diag::new(Code::DepInvalid, None, e.to_string()));
             return failed(diags);
         }
     };
-    let Some(manifest_bytes) = tree.get(MANIFEST) else {
-        return BuildResult { tree, diags };
-    };
-    let Some(manifest) = parse_manifest(manifest_bytes, src, &mut diags) else {
-        return failed(diags);
+    if tree.remove(MANIFEST_MISNAMED).is_some() {
+        diags.push(Diag::new(
+            Code::ManifestInvalid,
+            Some(MANIFEST_MISNAMED),
+            format!("the manifest must be named `{MANIFEST}`"),
+        ));
+    }
+    // No manifest means no deps; `@` references are still resolved (and so reported).
+    let manifest = match tree.get(MANIFEST) {
+        None => Manifest { deps: Vec::new() },
+        Some(bytes) => match parse_manifest(bytes, src, &mut diags) {
+            Some(m) => m,
+            None => return failed(diags),
+        },
     };
 
     stack.push(canon);

@@ -19,12 +19,64 @@ fn has(r: &BuildResult, code: Code) -> bool {
 const PIPE: &str = "functions:\n- {id: eval, conf: {add: []}}\n";
 
 #[test]
-fn no_manifest_passes_through() {
+fn no_manifest_plain_content_passes_through() {
     let d = tempfile::tempdir().unwrap();
-    write(d.path(), &[("default/pipelines/main/conf.yml", PIPE)]);
+    let route = "id: default\nroutes:\n  - {id: a, pipeline: main, filter: 'true'}\n";
+    write(
+        d.path(),
+        &[
+            ("default/pipelines/main/conf.yml", "# keep\n"),
+            ("default/pipelines/other/conf.yml", PIPE),
+            ("default/pipelines/route.yml", route),
+            ("package.json", "{}"),
+        ],
+    );
     let r = build_pack(d.path());
-    assert!(r.diags.items.is_empty());
+    assert!(r.diags.items.is_empty(), "{:?}", r.diags.items);
     assert_eq!(r.tree, PackTree::from_dir(d.path()).unwrap());
+}
+
+#[test]
+fn no_manifest_at_refs_are_unknown_alias() {
+    let d = tempfile::tempdir().unwrap();
+    write(
+        d.path(),
+        &[
+            (
+                "default/pipelines/main/conf.yml",
+                "functions:\n- {id: '@include', conf: {from: common, pipeline: y}}\n- {id: chain, conf: {processor: '@common/y'}}\n- {id: lookup, conf: {file: '@common/h.csv'}}\n",
+            ),
+            (
+                "default/pipelines/route.yml",
+                "id: default\nroutes:\n  - {id: a, pipeline: '@common/y', filter: 'true'}\n",
+            ),
+        ],
+    );
+    let r = build_pack(d.path());
+    let codes: Vec<Code> = r.diags.items.iter().map(|i| i.code).collect();
+    assert_eq!(codes, vec![Code::UnknownAlias; 4], "{:?}", r.diags.items);
+}
+
+#[test]
+fn misnamed_manifest_is_error_and_not_copied() {
+    let d = tempfile::tempdir().unwrap();
+    write(
+        d.path(),
+        &[
+            ("crbl-packer.yaml", "deps:\n  leaf: {path: ../leaf}\n"),
+            ("default/pipelines/main/conf.yml", PIPE),
+        ],
+    );
+    let r = build_pack(d.path());
+    let diag = r
+        .diags
+        .items
+        .iter()
+        .find(|i| i.code == Code::ManifestInvalid)
+        .unwrap_or_else(|| panic!("{:?}", r.diags.items));
+    assert_eq!(diag.file.as_deref(), Some("crbl-packer.yaml"));
+    assert!(diag.message.contains("crbl-packer.yml"), "{}", diag.message);
+    assert!(!r.tree.contains("crbl-packer.yaml"));
 }
 
 #[test]
