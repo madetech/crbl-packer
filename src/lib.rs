@@ -1,3 +1,4 @@
+pub mod build;
 pub mod catalogue;
 pub mod diag;
 pub mod include;
@@ -7,3 +8,4 @@ pub mod resolve;
 pub mod tree;
 pub mod vendor;
 pub mod yaml;
+pub use build::{BuildResult, build_pack};
