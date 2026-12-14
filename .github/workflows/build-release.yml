@@ -70,6 +70,7 @@ jobs:
           NAME="crbl-packer-${VERSION}-${TARGET}"
           mkdir "$NAME"
           cp "target/${TARGET}/release/crbl-packer" README.md "$NAME/"
+          if [[ "$TARGET" == *-apple-darwin ]]; then cp scripts/macos-adhoc-sign.sh "$NAME/"; fi
           tar -czf "${NAME}.tar.gz" "$NAME"
 
       - name: Upload

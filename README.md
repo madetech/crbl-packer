@@ -20,6 +20,13 @@ sha256sum --ignore-missing -c SHA256SUMS
 tar -xzf crbl-packer-*-x86_64-unknown-linux-musl.tar.gz
 ```
 
+The binaries are not notarised by Apple. The macOS tarball carries `macos-adhoc-sign.sh`, which
+clears the download quarantine flag and signs the binary ad hoc so this Mac will run it:
+
+```
+sh crbl-packer-<tag>-aarch64-apple-darwin/macos-adhoc-sign.sh
+```
+
 ## Manifest
 
 Put `crbl-packer.yml` at the root of the pack source:
