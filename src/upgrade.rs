@@ -225,6 +225,23 @@ fn upgrade_dep(
     let new = split_tag(&newest.tag).ok_or("release tag lost its version")?;
     let wanted = next_asset_name(&old_asset, &current, &new)
         .filter(|n| newest.assets.iter().any(|a| &a.name == n));
+    let crbls: Vec<&str> = newest
+        .assets
+        .iter()
+        .map(|a| a.name.as_str())
+        .filter(|n| n.ends_with(".crbl"))
+        .collect();
+    if wanted.is_none() && crbls.len() > 1 {
+        return Err(format!(
+            "release {} has several .crbl assets ({}); pin one with: crbl-packer add {alias} {}/{}@{} --pack {} --asset <name>",
+            newest.tag,
+            crbls.join(", "),
+            repo.owner,
+            repo.repo,
+            newest.tag,
+            pack.name
+        ));
+    }
     let new_repo = RepoRef {
         tag: newest.tag.clone(),
         ..repo.clone()

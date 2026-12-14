@@ -866,6 +866,37 @@ fn upgrade_scopes_to_member_cwd_and_pack_flag() {
 }
 
 #[test]
+fn upgrade_several_assets_names_the_add_command() {
+    let t = ws(&["a"]);
+    let cache = tempfile::tempdir().unwrap();
+    let stub = Stub::start();
+    let asset = |n: &str| {
+        format!(
+            r#"{{"name":"{n}","browser_download_url":"{}","digest":null}}"#,
+            stub.url("/dl/p.crbl")
+        )
+    };
+    stub.route(
+        "/repos/o/r/releases?per_page=100",
+        200,
+        format!(
+            r#"[{{"tag_name":"v1.1.0","assets":[{},{}]}}]"#,
+            asset("x.crbl"),
+            asset("y.crbl")
+        ),
+    );
+    let text = pin_manifest(&stub, "o/r", "v1.0.0", "p.crbl");
+    set_manifest(t.path(), "a", &text);
+    add_cmd(t.path(), &stub, cache.path(), &["upgrade"])
+        .code(1)
+        .stdout("")
+        .stderr(
+            "error: a/gh: release v1.1.0 has several .crbl assets (x.crbl, y.crbl); pin one with: crbl-packer add gh o/r@v1.1.0 --pack a --asset <name>\n",
+        );
+    assert_eq!(pack_manifest(t.path(), "a"), text);
+}
+
+#[test]
 fn upgrade_bad_manifest_reports_and_continues() {
     let t = ws(&["a", "b"]);
     let cache = tempfile::tempdir().unwrap();

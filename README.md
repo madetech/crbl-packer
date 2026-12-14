@@ -125,7 +125,9 @@ skipped; it is an error if no pack in scope has it).
   suffix are never picked, even if mis-flagged. A dependency pinned to `-rc` moves to the final
   release.
 - The new asset name is the old one with the old version text replaced by the new; if no such asset
-  exists, the release's only `.crbl`; otherwise it is an error naming the candidates.
+  exists, the release's only `.crbl`; otherwise it is an error naming the candidates and the
+  command that pins one (`pin one with: crbl-packer add <alias> <OWNER>/<REPO>@<TAG> --pack <pack>
+  --asset <name>`).
 - Only the repository's first 100 releases are listed.
 - Output per dependency: `upgraded <pack>/<alias>: <old-tag> -> <new-tag>`,
   `<pack>/<alias>: up to date (<tag>)`, or `note: <pack>/<alias> is not a GitHub release, skipped`.
