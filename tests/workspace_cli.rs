@@ -160,3 +160,22 @@ fn init_ignores_dist_and_dot_dirs() {
     init(t.path(), &[]).success();
     assert_eq!(manifest(t.path()), "workspace:\n  packs: src\n");
 }
+
+#[test]
+fn init_ignores_node_modules_and_target() {
+    let t = tempfile::tempdir().unwrap();
+    pack(t.path(), "src/a");
+    pack(t.path(), "node_modules/x");
+    pack(t.path(), "target/y");
+    init(t.path(), &[]).success();
+    assert_eq!(manifest(t.path()), "workspace:\n  packs: src\n");
+}
+
+#[test]
+fn init_unwritable_gitignore_leaves_nothing() {
+    let t = tempfile::tempdir().unwrap();
+    fs::create_dir(t.path().join(".gitignore")).unwrap();
+    init(t.path(), &[]).code(1);
+    assert!(!t.path().join("crbl-packer.yml").exists());
+    assert!(!t.path().join("packs").exists());
+}

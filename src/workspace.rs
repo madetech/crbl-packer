@@ -197,7 +197,10 @@ pub fn init(root: &Path, packs: Option<&str>) -> Result<Vec<String>> {
                 let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                     continue;
                 };
-                if name.starts_with('.') || name == DIST || !path.is_dir() {
+                if name.starts_with('.')
+                    || matches!(name, DIST | "node_modules" | "target")
+                    || !path.is_dir()
+                {
                     continue;
                 }
                 if !list_members(&path)?.is_empty() {
@@ -224,29 +227,53 @@ pub fn init(root: &Path, packs: Option<&str>) -> Result<Vec<String>> {
     parse_root(&text).map_err(|e| anyhow!("--packs {packs}: {e}"))?;
 
     let gitignore = root.join(".gitignore");
+    let mut gitignore_existed = true;
     let existing = match std::fs::read_to_string(&gitignore) {
         Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            gitignore_existed = false;
+            String::new()
+        }
         Err(e) => return Err(e).with_context(|| format!("reading {}", gitignore.display())),
     };
     let ignored = existing
         .lines()
         .any(|l| matches!(l.trim(), "dist" | "dist/" | "/dist" | "/dist/"));
 
+    // Everything is validated; now write. The root file goes last (it is what makes the
+    // repository a workspace) and earlier writes are undone if a later step fails.
     let packs_dir = root.join(&packs);
-    std::fs::create_dir_all(&packs_dir)
-        .with_context(|| format!("creating {}", packs_dir.display()))?;
-    let members = list_members(&packs_dir)?;
-    std::fs::write(&manifest, text).with_context(|| format!("writing {}", manifest.display()))?;
-    if !ignored {
-        let mut updated = existing;
-        if !updated.is_empty() && !updated.ends_with('\n') {
-            updated.push('\n');
+    let created_packs = !packs_dir.exists();
+    let wrote = (|| -> Result<()> {
+        if created_packs {
+            std::fs::create_dir_all(&packs_dir)
+                .with_context(|| format!("creating {}", packs_dir.display()))?;
         }
-        updated.push_str("dist/\n");
-        std::fs::write(&gitignore, updated)
-            .with_context(|| format!("writing {}", gitignore.display()))?;
+        if !ignored {
+            let mut updated = existing.clone();
+            if !updated.is_empty() && !updated.ends_with('\n') {
+                updated.push('\n');
+            }
+            updated.push_str("dist/\n");
+            std::fs::write(&gitignore, updated)
+                .with_context(|| format!("writing {}", gitignore.display()))?;
+        }
+        std::fs::write(&manifest, text).with_context(|| format!("writing {}", manifest.display()))
+    })();
+    if let Err(e) = wrote {
+        if !ignored {
+            if gitignore_existed {
+                let _ = std::fs::write(&gitignore, &existing);
+            } else {
+                let _ = std::fs::remove_file(&gitignore);
+            }
+        }
+        if created_packs {
+            let _ = std::fs::remove_dir_all(&packs_dir);
+        }
+        return Err(e);
     }
+    let members = list_members(&packs_dir)?;
 
     let n = members.len();
     let mut line = format!(
