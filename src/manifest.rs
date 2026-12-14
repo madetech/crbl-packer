@@ -6,10 +6,19 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+/// Where a dependency comes from.
+#[derive(Debug, PartialEq, Clone)]
+pub enum DepSource {
+    /// A source directory or `.crbl`, resolved against the manifest's directory.
+    Path(PathBuf),
+    /// A remote `.crbl`, pinned by its lowercase hex sha256.
+    Url { url: String, sha256: String },
+}
+
 #[derive(Debug, PartialEq)]
 pub struct DepSpec {
     pub alias: String,
-    pub path: PathBuf,
+    pub source: DepSource,
 }
 
 #[derive(Debug, PartialEq)]
@@ -27,7 +36,49 @@ struct RawManifest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawDep {
-    path: String,
+    path: Option<String>,
+    url: Option<String>,
+    sha256: Option<String>,
+}
+
+/// 64 hex characters (either case).
+pub fn valid_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// `https` anywhere; `http` only to a loopback host (for tests).
+pub fn url_allowed(url: &str) -> bool {
+    let Ok(uri) = url.parse::<ureq::http::Uri>() else {
+        return false;
+    };
+    match (uri.scheme_str(), uri.host()) {
+        (Some("https"), Some(_)) => true,
+        (Some("http"), Some(h)) => matches!(h, "127.0.0.1" | "localhost" | "[::1]" | "::1"),
+        _ => false,
+    }
+}
+
+fn dep_source(alias: &str, d: RawDep, base_dir: &Path) -> Result<DepSource, String> {
+    match (d.path, d.url, d.sha256) {
+        (Some(p), None, None) => Ok(DepSource::Path(base_dir.join(p))),
+        (None, Some(url), Some(sha)) => {
+            if !url_allowed(&url) {
+                Err(format!(
+                    "dep '{alias}': url must be https (http only for localhost): {url}"
+                ))
+            } else if !valid_sha256(&sha) {
+                Err(format!("dep '{alias}': sha256 must be 64 hex characters"))
+            } else {
+                Ok(DepSource::Url {
+                    url,
+                    sha256: sha.to_ascii_lowercase(),
+                })
+            }
+        }
+        (None, Some(_), None) => Err(format!("dep '{alias}': url requires sha256")),
+        (Some(_), None, Some(_)) => Err(format!("dep '{alias}': sha256 is only for url deps")),
+        _ => Err(format!("dep '{alias}': give exactly one of path or url")),
+    }
 }
 
 /// Aliases: lowercase ASCII letters, digits, `-` and single `_` separators,
@@ -70,15 +121,17 @@ pub fn parse_manifest(bytes: &[u8], base_dir: &Path, diags: &mut Diagnostics) ->
     if !ok {
         return None;
     }
-    let deps = raw
-        .deps
-        .into_iter()
-        .map(|(alias, d)| DepSpec {
-            alias,
-            path: base_dir.join(d.path),
-        })
-        .collect();
-    Some(Manifest { deps })
+    let mut deps = Vec::new();
+    for (alias, d) in raw.deps {
+        match dep_source(&alias, d, base_dir) {
+            Ok(source) => deps.push(DepSpec { alias, source }),
+            Err(msg) => {
+                ok = false;
+                diags.push(Diag::new(Code::ManifestInvalid, Some(MANIFEST), msg));
+            }
+        }
+    }
+    ok.then_some(Manifest { deps })
 }
 
 #[cfg(test)]
@@ -99,11 +152,11 @@ mod tests {
             vec![
                 DepSpec {
                     alias: "alpha".into(),
-                    path: "/base/../a.crbl".into()
+                    source: DepSource::Path("/base/../a.crbl".into())
                 },
                 DepSpec {
                     alias: "zeta".into(),
-                    path: "/base/z".into()
+                    source: DepSource::Path("/base/z".into())
                 },
             ]
         );
@@ -147,5 +200,105 @@ mod tests {
         let (m, d) = run("deps: [");
         assert!(m.is_none());
         assert_eq!(d.items[0].code, Code::YamlInvalid);
+    }
+
+    fn hex() -> String {
+        "ab".repeat(32)
+    }
+
+    fn invalid(src: &str) {
+        let (m, d) = run(src);
+        assert!(m.is_none(), "{src}");
+        assert_eq!(d.items.len(), 1, "{src}: {:?}", d.items);
+        assert_eq!(d.items[0].code, Code::ManifestInvalid, "{src}");
+    }
+
+    #[test]
+    fn parses_url_dep_and_lowercases_hash() {
+        let h = "AB".repeat(32);
+        let (m, d) = run(&format!(
+            "deps:\n  gh:\n    url: https://h/x.crbl\n    sha256: {h}\n"
+        ));
+        assert!(d.items.is_empty(), "{:?}", d.items);
+        assert_eq!(
+            m.unwrap().deps[0].source,
+            DepSource::Url {
+                url: "https://h/x.crbl".into(),
+                sha256: hex()
+            }
+        );
+    }
+
+    #[test]
+    fn path_and_url_together_is_invalid() {
+        invalid(&format!(
+            "deps:\n  a: {{path: x, url: 'https://h/x', sha256: {}}}\n",
+            hex()
+        ));
+    }
+
+    #[test]
+    fn neither_path_nor_url_is_invalid() {
+        invalid(&format!("deps:\n  a: {{sha256: {}}}\n", hex()));
+        invalid("deps:\n  a: {}\n");
+    }
+
+    #[test]
+    fn url_without_sha256_is_invalid() {
+        invalid("deps:\n  a: {url: 'https://h/x.crbl'}\n");
+    }
+
+    #[test]
+    fn sha256_without_url_is_invalid() {
+        invalid(&format!("deps:\n  a: {{path: x, sha256: {}}}\n", hex()));
+    }
+
+    #[test]
+    fn bad_sha256_is_invalid() {
+        let short = "a".repeat(63);
+        let nonhex = format!("{}g", "a".repeat(63));
+        for h in [short, nonhex] {
+            invalid(&format!(
+                "deps:\n  a: {{url: 'https://h/x', sha256: {h}}}\n"
+            ));
+        }
+        assert!(valid_sha256(&hex()));
+        assert!(!valid_sha256(""));
+    }
+
+    #[test]
+    fn remote_http_is_invalid() {
+        invalid(&format!(
+            "deps:\n  a: {{url: 'http://example.com/x.crbl', sha256: {}}}\n",
+            hex()
+        ));
+    }
+
+    #[test]
+    fn loopback_http_is_allowed() {
+        for u in [
+            "http://127.0.0.1:8080/x",
+            "http://localhost/x",
+            "http://[::1]:9/x",
+            "https://example.com/x",
+        ] {
+            assert!(url_allowed(u), "{u}");
+        }
+    }
+
+    #[test]
+    fn non_http_scheme_is_invalid() {
+        for u in [
+            "ftp://h/x",
+            "file:///x",
+            "not a url",
+            "http://127.0.0.2.evil/x",
+        ] {
+            assert!(!url_allowed(u), "{u}");
+        }
+        invalid(&format!(
+            "deps:\n  a: {{url: 'ftp://h/x', sha256: {}}}\n",
+            hex()
+        ));
     }
 }

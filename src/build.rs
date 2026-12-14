@@ -9,7 +9,7 @@ use crate::catalogue::STRUCTURED;
 use crate::diag::{Code, Diag, Diagnostics};
 use crate::include::PLACEHOLDER_ID;
 use crate::layout::{MANIFEST, MANIFEST_MISNAMED, ROUTES, pipeline_id_of};
-use crate::manifest::{Manifest, parse_manifest};
+use crate::manifest::{DepSource, Manifest, parse_manifest};
 use crate::resolve::{DepIndex, resolve_parent};
 use crate::tree::{PackTree, TreeError};
 use crate::vendor::vendor;
@@ -81,7 +81,20 @@ fn build_inner(src: &Path, stack: &mut Vec<PathBuf>) -> BuildResult {
     stack.push(canon);
     let mut loaded = Vec::new();
     for dep in &manifest.deps {
-        let path = &dep.path;
+        let path = match &dep.source {
+            DepSource::Path(p) => p,
+            DepSource::Url { .. } => {
+                diags.push(Diag::new(
+                    Code::DepFetchFailed,
+                    None,
+                    format!(
+                        "[dep {}] remote dependencies are not supported yet",
+                        dep.alias
+                    ),
+                ));
+                continue;
+            }
+        };
         let dep_tree = if !path.exists() {
             diags.push(Diag::new(
                 Code::DepNotFound,

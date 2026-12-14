@@ -25,6 +25,8 @@ pub enum Code {
     YamlInvalid,
     UnrewrittenName,
     UnknownDepFile,
+    DepFetchFailed,
+    DepChecksumMismatch,
 }
 
 impl Code {
@@ -45,6 +47,8 @@ impl Code {
             Code::YamlInvalid => "yaml-invalid",
             Code::UnrewrittenName => "unrewritten-name",
             Code::UnknownDepFile => "unknown-dep-file",
+            Code::DepFetchFailed => "dep-fetch-failed",
+            Code::DepChecksumMismatch => "dep-checksum-mismatch",
         }
     }
 
