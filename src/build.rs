@@ -1,5 +1,6 @@
 //! Build orchestration: recursive dependency builds, vendoring and reference resolution.
 
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -7,6 +8,7 @@ use serde_yaml_ng::Value;
 
 use crate::catalogue::STRUCTURED;
 use crate::diag::{Code, Diag, Diagnostics};
+use crate::fetch::{self, FetchError};
 use crate::include::PLACEHOLDER_ID;
 use crate::layout::{MANIFEST, MANIFEST_MISNAMED, ROUTES, pipeline_id_of};
 use crate::manifest::{DepSource, Manifest, parse_manifest};
@@ -20,9 +22,77 @@ pub struct BuildResult {
     pub diags: Diagnostics,
 }
 
+/// Build settings that come from the environment rather than the pack source.
+#[derive(Debug, Clone, Default)]
+pub struct BuildOptions {
+    /// Where remote dependencies are cached; `None` makes every `url` dep fail.
+    pub cache_dir: Option<PathBuf>,
+}
+
 /// Never panics on bad input. `tree` is meaningful only when !diags.has_errors().
+/// Remote deps are cached in [`fetch::default_cache_dir`].
 pub fn build_pack(src: &Path) -> BuildResult {
-    build_inner(src, &mut Vec::new())
+    build_pack_with(
+        src,
+        &BuildOptions {
+            cache_dir: fetch::default_cache_dir(),
+        },
+    )
+}
+
+pub fn build_pack_with(src: &Path, opts: &BuildOptions) -> BuildResult {
+    let ctx = Ctx {
+        opts,
+        agent: OnceCell::new(),
+    };
+    build_inner(src, &mut Vec::new(), &ctx)
+}
+
+struct Ctx<'a> {
+    opts: &'a BuildOptions,
+    /// Created on the first `url` dep, shared by nested builds.
+    agent: OnceCell<ureq::Agent>,
+}
+
+/// Loads a `url` dep through the cache; reports and returns `None` on failure.
+fn load_remote(
+    alias: &str,
+    url: &str,
+    sha256: &str,
+    ctx: &Ctx,
+    diags: &mut Diagnostics,
+) -> Option<PackTree> {
+    let agent = ctx.agent.get_or_init(fetch::agent);
+    let path = match fetch::fetch_cached(agent, url, sha256, ctx.opts.cache_dir.as_deref()) {
+        Ok(p) => p,
+        Err(FetchError::Failed(reason)) => {
+            diags.push(Diag::new(
+                Code::DepFetchFailed,
+                None,
+                format!("[dep {alias}] cannot fetch {url}: {reason}"),
+            ));
+            return None;
+        }
+        Err(FetchError::Mismatch { expected, actual }) => {
+            diags.push(Diag::new(
+                Code::DepChecksumMismatch,
+                None,
+                format!("[dep {alias}] {url}: expected sha256 {expected}, got {actual}"),
+            ));
+            return None;
+        }
+    };
+    match PackTree::from_crbl(&path) {
+        Ok(t) => Some(t),
+        Err(e) => {
+            diags.push(Diag::new(
+                Code::DepInvalid,
+                None,
+                format!("[dep {alias}] invalid dependency {url}: {e}"),
+            ));
+            None
+        }
+    }
 }
 
 fn prefixed(alias: &str, diags: Diagnostics, into: &mut Diagnostics) {
@@ -39,7 +109,7 @@ fn failed(diags: Diagnostics) -> BuildResult {
     }
 }
 
-fn build_inner(src: &Path, stack: &mut Vec<PathBuf>) -> BuildResult {
+fn build_inner(src: &Path, stack: &mut Vec<PathBuf>, ctx: &Ctx) -> BuildResult {
     let mut diags = Diagnostics::default();
     let canon = std::fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
     if stack.contains(&canon) {
@@ -83,15 +153,10 @@ fn build_inner(src: &Path, stack: &mut Vec<PathBuf>) -> BuildResult {
     for dep in &manifest.deps {
         let path = match &dep.source {
             DepSource::Path(p) => p,
-            DepSource::Url { .. } => {
-                diags.push(Diag::new(
-                    Code::DepFetchFailed,
-                    None,
-                    format!(
-                        "[dep {}] remote dependencies are not supported yet",
-                        dep.alias
-                    ),
-                ));
+            DepSource::Url { url, sha256 } => {
+                if let Some(t) = load_remote(&dep.alias, url, sha256, ctx, &mut diags) {
+                    loaded.push((dep.alias.clone(), t));
+                }
                 continue;
             }
         };
@@ -107,7 +172,7 @@ fn build_inner(src: &Path, stack: &mut Vec<PathBuf>) -> BuildResult {
             ));
             continue;
         } else if path.is_dir() && path.join(MANIFEST).is_file() {
-            let r = build_inner(path, stack);
+            let r = build_inner(path, stack, ctx);
             let bad = r.diags.has_errors();
             prefixed(&dep.alias, r.diags, &mut diags);
             if bad {

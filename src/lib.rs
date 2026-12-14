@@ -1,6 +1,7 @@
 pub mod build;
 pub mod catalogue;
 pub mod diag;
+pub mod fetch;
 pub mod include;
 pub mod layout;
 pub mod manifest;
@@ -8,4 +9,4 @@ pub mod resolve;
 pub mod tree;
 pub mod vendor;
 pub mod yaml;
-pub use build::{BuildResult, build_pack};
+pub use build::{BuildOptions, BuildResult, build_pack, build_pack_with};

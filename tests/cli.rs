@@ -1,3 +1,5 @@
+mod common;
+
 use assert_cmd::Command;
 use crbl_packer::tree::PackTree;
 use predicates::prelude::*;
@@ -222,4 +224,27 @@ fn outputs_beside_src_are_allowed() {
         .assert()
         .success();
     assert!(sib.join("out.crbl").exists());
+}
+
+#[test]
+fn build_with_url_dep_uses_cache_env() {
+    let t = tempfile::tempdir().unwrap();
+    let bytes = common::leaf_crbl();
+    let h = common::sha(&bytes);
+    let stub = common::Stub::start();
+    stub.route("/leaf.crbl", 200, bytes);
+    let src = t.path().join("p");
+    common::parent(
+        &src,
+        &common::url_manifest("leaf", &stub.url("/leaf.crbl"), &h),
+    );
+    let cache = t.path().join("cache");
+    let out = t.path().join("out.crbl");
+    bin()
+        .env("CRBL_PACKER_CACHE", &cache)
+        .args(["build", src.to_str().unwrap(), "-o", out.to_str().unwrap()])
+        .assert()
+        .success();
+    assert!(cache.join("sha256").join(format!("{h}.crbl")).is_file());
+    assert!(out.is_file());
 }
