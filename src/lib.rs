@@ -2,6 +2,7 @@ pub mod build;
 pub mod catalogue;
 pub mod diag;
 pub mod fetch;
+pub mod github;
 pub mod include;
 pub mod layout;
 pub mod manifest;

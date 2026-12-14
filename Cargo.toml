@@ -10,6 +10,7 @@ dirs = "7.0.0"
 flate2 = "1.1.11"
 regex = "1.13.2"
 serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 serde_yaml_ng = "0.10.0"
 sha2 = "0.11.3"
 tar = "0.4.46"
@@ -21,7 +22,6 @@ ureq = { version = "3", features = ["platform-verifier"] }
 assert_cmd = "2.2.2"
 predicates = "3.1.4"
 pretty_assertions = "1.4.1"
-serde_json = "1.0.157"
 testcontainers = { version = "0.28", features = ["blocking"] }
 tiny_http = "0.12"
 
