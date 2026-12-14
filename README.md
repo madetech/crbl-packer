@@ -49,13 +49,13 @@ repo/
   crbl-packer.yml        workspace root, written by init
   .gitignore             init adds dist/
   src/                   the packs directory (default: packs/)
-    acme-firewall/       a pack: a directory with package.json
+    acme_firewall/       a pack: a directory with package.json
       package.json
       crbl-packer.yml    the dependencies of the pack, if it has dependencies
-    acme-edr/
+    acme_edr/
   dist/                  git-ignored, written by build
-    acme-firewall.crbl
-    acme-edr.crbl
+    acme_firewall.crbl
+    acme_edr.crbl
 ```
 
 A pack is a directory in the packs directory that contains a `package.json` file.
@@ -90,8 +90,8 @@ workspace:
 You can do these commands from all directories in the workspace.
 
 ```
-crbl-packer new acme-dns
-crbl-packer add ocsf madetech/cribl-ocsf-mapping-github@v1.0.0 --pack acme-edr
+crbl-packer new acme_dns
+crbl-packer add ocsf madetech/cribl-ocsf-mapping-github@v1.0.0 --pack acme_edr
 crbl-packer build
 ```
 
@@ -156,7 +156,7 @@ The manifest of a pack is `crbl-packer.yml`, in the root of the pack source.
 ```yaml
 deps:
   common:
-    path: ../common-pack      # a directory or a .crbl file, relative to this file
+    path: ../common_pack      # a directory or a .crbl file, relative to this file
   gh:
     url: https://github.com/madetech/cribl-ocsf-mapping-github/releases/download/v1.0.0/github-audit-ocsf-1.0.0.crbl
     sha256: <64 hex characters>
@@ -171,6 +171,13 @@ Each dependency has one `path` or one `url`. A `url` must have a `sha256`.
 - Use only lowercase letters, digits, `-` and `_`.
 - Start and end with a letter or a digit.
 - Do not use `__`.
+- Use `_`, not `-`, to separate words. For example, use `github_ocsf`, not `github-ocsf`.
+
+The alias becomes part of each vendored name, for example `github_ocsf__mode`. With `_`, the name
+is a JavaScript identifier, and `C.vars.github_ocsf__mode` stays readable. With `-`,
+`crbl-packer` must write `C.vars['github-ocsf__mode']`.
+
+Pack names obey the same rules. `new` asks if you want to change `-` to `_`.
 
 ### Remote dependencies
 
