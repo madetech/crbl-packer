@@ -15,7 +15,7 @@ publishes a full release under that tag. Each release has a `.tar.gz` for
 and a `SHA256SUMS`:
 
 ```
-gh release download <tag> -R madetech/crib-packer -p 'crbl-packer-*-x86_64-unknown-linux-musl.tar.gz' -p SHA256SUMS
+gh release download <tag> -R madetech/crbl-packer -p 'crbl-packer-*-x86_64-unknown-linux-musl.tar.gz' -p SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
 tar -xzf crbl-packer-*-x86_64-unknown-linux-musl.tar.gz
 ```
