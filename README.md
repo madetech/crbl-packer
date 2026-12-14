@@ -6,6 +6,20 @@ vendored in, namespaced, and wired up. Builds are deterministic (same inputs, by
 `.crbl`). A dependency is a local path (a source directory or a `.crbl` file) or a remote `.crbl`
 pinned by its sha256.
 
+## Install
+
+Each push to `main` publishes a pre-release named `v<MAJOR>.<MINOR>.<PATCH>-beta-<commit>`
+(MAJOR.MINOR from `Cargo.toml`; PATCH is one more than the last full release). Pushing a `v*` tag
+publishes a full release under that tag. Each release has a `.tar.gz` for
+`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` (static) and `aarch64-apple-darwin`,
+and a `SHA256SUMS`:
+
+```
+gh release download <tag> -R madetech/crib-packer -p 'crbl-packer-*-x86_64-unknown-linux-musl.tar.gz' -p SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
+tar -xzf crbl-packer-*-x86_64-unknown-linux-musl.tar.gz
+```
+
 ## Manifest
 
 Put `crbl-packer.yml` at the root of the pack source:

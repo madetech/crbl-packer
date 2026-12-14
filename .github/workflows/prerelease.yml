@@ -1,0 +1,51 @@
+name: Pre-release
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Compute version name
+        id: version
+        run: |
+          # MAJOR.MINOR from Cargo.toml; the patch counts releases of that MAJOR.MINOR.
+          MARKETING_VERSION=$(grep -m1 '^version' Cargo.toml | grep -oE '[0-9]+\.[0-9]+')
+          SHORT_HASH=$(git rev-parse --short HEAD)
+          LAST_PATCH=$(git tag --list "v${MARKETING_VERSION}.*" \
+            | grep -v -- '-beta-' \
+            | grep -E "^v${MARKETING_VERSION//./\\.}\.[0-9]+(-[0-9a-f]+)?$" \
+            | sed -E "s/^v${MARKETING_VERSION//./\\.}\.([0-9]+).*/\1/" \
+            | sort -n \
+            | tail -1 \
+            || true)
+          # The first release of a MARKETING_VERSION is patch 0 (v0.1.0); each later release adds 1.
+          if [ -z "$LAST_PATCH" ]; then
+            NEXT_PATCH=0
+          else
+            NEXT_PATCH=$(( LAST_PATCH + 1 ))
+          fi
+          echo "name=v${MARKETING_VERSION}.${NEXT_PATCH}-beta-${SHORT_HASH}" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: version
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-release.yml
+    with:
+      version: ${{ needs.version.outputs.name }}
+      prerelease: true
