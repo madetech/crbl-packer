@@ -391,3 +391,40 @@ pub fn write_dist(ws: &Workspace, built: &[Built], prune: bool) -> Result<Vec<St
     }
     Ok(lines)
 }
+
+/// Files of an empty pack, as (path relative to the pack, contents).
+pub fn scaffold(name: &str) -> Vec<(&'static str, String)> {
+    vec![
+        (
+            "package.json",
+            format!(
+                "{{\"name\": \"{name}\", \"version\": \"0.1.0\", \"displayName\": \"{name}\", \"description\": \"\"}}\n"
+            ),
+        ),
+        (
+            "default/pipelines/route.yml",
+            "id: default\nroutes: []\n".to_owned(),
+        ),
+    ]
+}
+
+/// Creates an empty pack `name` in the packs directory; returns the line to print.
+pub fn new_pack(ws: &Workspace, name: &str) -> Result<String> {
+    if !crate::manifest::valid_alias(name) {
+        bail!(
+            "invalid pack name {name:?}: use lowercase letters, digits, '-' and '_', starting and ending with a letter or digit, without '__'"
+        );
+    }
+    let dir = ws.packs_dir().join(name);
+    if dir.exists() {
+        bail!("{}/{name} already exists", ws.packs_rel);
+    }
+    for (rel, contents) in scaffold(name) {
+        let path = dir.join(rel);
+        let parent = path.parent().expect("scaffold paths have a parent");
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("creating {}", parent.display()))?;
+        std::fs::write(&path, contents).with_context(|| format!("writing {}", path.display()))?;
+    }
+    Ok(format!("created {}/{name}", ws.packs_rel))
+}

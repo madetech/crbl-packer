@@ -55,6 +55,11 @@ enum Command {
         #[arg(long)]
         packs: Option<String>,
     },
+    /// Create an empty pack in the workspace's packs directory
+    New {
+        /// Pack name (also its directory name)
+        name: String,
+    },
     /// Pin a GitHub release .crbl as a url + sha256 dependency in crbl-packer.yml
     Install {
         /// Alias to install the dependency under
@@ -100,6 +105,12 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             for line in crbl_packer::workspace::init(&root, packs.as_deref())? {
                 println!("{line}");
             }
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::New { name } => {
+            let cwd = std::env::current_dir().context("reading the current directory")?;
+            let ws = crbl_packer::workspace::find(&cwd)?;
+            println!("{}", crbl_packer::workspace::new_pack(&ws, &name)?);
             return Ok(ExitCode::SUCCESS);
         }
         Command::Install {

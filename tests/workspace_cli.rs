@@ -384,3 +384,60 @@ fn build_dist_mode_matches_single_pack() {
     let mode = |p: &str| fs::metadata(t.path().join(p)).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode("dist/a.crbl"), mode("single.crbl"));
 }
+
+fn run_in(root: &Path, args: &[&str]) -> assert_cmd::assert::Assert {
+    Command::cargo_bin("crbl-packer")
+        .unwrap()
+        .current_dir(root)
+        .args(args)
+        .assert()
+}
+
+fn src_workspace() -> tempfile::TempDir {
+    let t = tempfile::tempdir().unwrap();
+    fs::write(
+        t.path().join("crbl-packer.yml"),
+        "workspace:\n  packs: src\n",
+    )
+    .unwrap();
+    t
+}
+
+#[test]
+fn new_creates_pack() {
+    let t = src_workspace();
+    run_in(t.path(), &["new", "fw"])
+        .success()
+        .stdout("created src/fw\n");
+    assert_eq!(
+        fs::read_to_string(t.path().join("src/fw/package.json")).unwrap(),
+        "{\"name\": \"fw\", \"version\": \"0.1.0\", \"displayName\": \"fw\", \"description\": \"\"}\n"
+    );
+    assert_eq!(
+        fs::read_to_string(t.path().join("src/fw/default/pipelines/route.yml")).unwrap(),
+        "id: default\nroutes: []\n"
+    );
+    run_in(t.path(), &["check"]).success().stderr("");
+}
+
+#[test]
+fn new_rejects_bad_name() {
+    for bad in ["Fw", "a__b", "-a"] {
+        let t = src_workspace();
+        run_in(t.path(), &["new", "--", bad])
+            .code(1)
+            .stderr(predicate::str::contains("invalid pack name"));
+        assert!(!t.path().join("src").exists());
+    }
+}
+
+#[test]
+fn new_rejects_existing() {
+    let t = src_workspace();
+    pack(t.path(), "src/fw");
+    let before = snapshot(&t.path().join("src"));
+    run_in(t.path(), &["new", "fw"])
+        .code(1)
+        .stderr(predicate::str::contains("already exists"));
+    assert_eq!(before, snapshot(&t.path().join("src")));
+}

@@ -177,3 +177,17 @@ fn select_ambiguous() {
         "{e}"
     );
 }
+
+#[test]
+fn scaffold_matches_e2e_case() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cases/scaffold/src");
+    let files = crbl_packer::workspace::scaffold("scaffold");
+    assert_eq!(files.len(), 2);
+    for (rel, contents) in files {
+        assert_eq!(
+            fs::read_to_string(base.join(rel)).unwrap(),
+            contents,
+            "{rel}"
+        );
+    }
+}

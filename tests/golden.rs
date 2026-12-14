@@ -154,3 +154,4 @@ golden!(err_include_final, "err-include-final");
 golden!(warn_expr, "warn-expr");
 golden!(final_chain, "final-chain");
 golden!(final_inline, "final-inline");
+golden!(scaffold, "scaffold");
