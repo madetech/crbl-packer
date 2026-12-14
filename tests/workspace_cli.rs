@@ -373,3 +373,14 @@ fn usage_errors() {
     cli(t.path(), &["build", "-o", "x"]).code(2);
     cli(t.path(), &["build", "src/a", "-o", "x", "--pack", "a"]).code(2);
 }
+
+#[cfg(unix)]
+#[test]
+fn build_dist_mode_matches_single_pack() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = ws(&["a"]);
+    cli(t.path(), &["build"]).success();
+    cli(t.path(), &["build", "src/a", "-o", "single.crbl"]).success();
+    let mode = |p: &str| fs::metadata(t.path().join(p)).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode("dist/a.crbl"), mode("single.crbl"));
+}

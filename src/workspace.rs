@@ -355,6 +355,14 @@ pub fn write_dist(ws: &Workspace, built: &[Built], prune: bool) -> Result<Vec<St
             .with_context(|| format!("packing {}", b.member.name))?;
         let mut tmp = tempfile::NamedTempFile::new_in(&dist)
             .with_context(|| format!("writing {DIST}/{}.crbl", b.member.name))?;
+        // NamedTempFile is 0600; match the 0644 a plain single-pack build produces.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            tmp.as_file()
+                .set_permissions(std::fs::Permissions::from_mode(0o644))
+                .with_context(|| format!("writing {DIST}/{}.crbl", b.member.name))?;
+        }
         std::io::Write::write_all(&mut tmp, &bytes)
             .with_context(|| format!("writing {DIST}/{}.crbl", b.member.name))?;
         staged.push((b.member.name.as_str(), tmp));
