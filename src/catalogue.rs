@@ -63,13 +63,68 @@ pub fn rewrite_expr(expr: &str, r: &Renames) -> String {
         for caps in re.captures_iter(&out) {
             let m = caps.name("name").expect("catalogue regex has `name` group");
             if let Some(new) = map.get(m.as_str()) {
-                res.push_str(&out[last..m.start()]);
-                res.push_str(new);
+                let dotted = *kind == Kind::Var && out[..m.start()].ends_with('.');
+                if dotted && !is_identifier(new) {
+                    // `C.vars.a-b__x` would parse as a subtraction: use `C.vars['a-b__x']`.
+                    res.push_str(&out[last..m.start() - 1]);
+                    res.push_str(&format!("['{new}']"));
+                } else {
+                    res.push_str(&out[last..m.start()]);
+                    res.push_str(new);
+                }
                 last = m.end();
             }
         }
         res.push_str(&out[last..]);
         out = res;
+    }
+    out
+}
+
+fn is_identifier(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '_' | '$'))
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$'))
+}
+
+/// A character that can be part of a name: an occurrence next to one is part of a longer name.
+fn name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')
+}
+
+/// Rewrites names in documentation text (a `description`, a `comment` function). Expressions
+/// first, then each old name that stands alone. Names made of only letters and digits are
+/// skipped: in prose they are usually words (a pipeline called `tag`), not references.
+fn rewrite_prose(text: &str, r: &Renames) -> String {
+    let mut out = rewrite_expr(text, r);
+    for map in [&r.lookups, &r.vars, &r.pipelines, &r.schemas] {
+        for (old, new) in map {
+            if old.chars().all(|c| c.is_ascii_alphanumeric()) {
+                continue;
+            }
+            let mut res = String::with_capacity(out.len());
+            let mut last = 0;
+            for (i, _) in out.match_indices(old.as_str()) {
+                let end = i + old.len();
+                let before_ok = !out[..i].chars().next_back().is_some_and(name_char);
+                let mut after = out[end..].chars();
+                let after_ok = match after.next() {
+                    None => true,
+                    // A full stop ends a sentence unless a name continues after it.
+                    Some('.') => !after.next().is_some_and(|c| c.is_ascii_alphanumeric()),
+                    Some(c) => !name_char(c),
+                };
+                if i >= last && before_ok && after_ok {
+                    res.push_str(&out[last..i]);
+                    res.push_str(new);
+                    last = end;
+                }
+            }
+            res.push_str(&out[last..]);
+            out = res;
+        }
     }
     out
 }
@@ -109,7 +164,8 @@ fn collect_strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
 }
 
 /// Rewrites one pipeline conf in place: STRUCTURED fields exactly; every other string under
-/// `functions[*].filter` and `functions[*].conf` via `rewrite_expr`; never touches `description`.
+/// `functions[*].filter` and `functions[*].conf` via `rewrite_expr`; names in `description` and in a
+/// `comment` function via `rewrite_prose`.
 /// Then warns for any remaining occurrence of an old lookup filename that is not part of a
 /// longer name (such as its new, prefixed name).
 pub fn rewrite_pipeline(conf: &mut Value, r: &Renames, file: &str, diags: &mut Diagnostics) {
@@ -141,6 +197,14 @@ pub fn rewrite_pipeline(conf: &mut Value, r: &Renames, file: &str, diags: &mut D
         if let Some(c) = f.get_mut("conf") {
             rewrite_strings(c, &mut Vec::new(), &skip, r);
         }
+        if let Some(Value::String(d)) = f.get_mut("description") {
+            *d = rewrite_prose(d, r);
+        }
+        if id == "comment"
+            && let Some(Value::String(c)) = f.get_mut("conf").and_then(|c| c.get_mut("comment"))
+        {
+            *c = rewrite_prose(c, r);
+        }
     }
 
     let mut strings: Vec<&str> = Vec::new();
@@ -153,7 +217,6 @@ pub fn rewrite_pipeline(conf: &mut Value, r: &Renames, file: &str, diags: &mut D
     }
     // An occurrence counts only at the start of a name: not preceded by a name character. This
     // also skips the tail of the rewritten name (`leaf__hosts.csv`).
-    let name_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-');
     let mut warned = BTreeSet::new();
     for old in r.lookups.keys() {
         let stray = strings.iter().any(|s| {
@@ -284,13 +347,49 @@ mod tests {
     }
 
     #[test]
-    fn description_is_left_alone() {
-        let y = "functions:\n- id: eval\n  description: uses hosts.csv and C.vars.env_tag\n  conf: {}\n";
+    fn dotted_var_becomes_bracketed_when_new_name_is_not_an_identifier() {
+        let mut r = renames();
+        r.vars = BTreeMap::from([("env_tag".into(), "my-dep__env_tag".into())]);
+        assert_eq!(
+            rewrite_expr("C.vars.env_tag === 'drop' && C.vars['env_tag']", &r),
+            "C.vars['my-dep__env_tag'] === 'drop' && C.vars['my-dep__env_tag']"
+        );
+    }
+
+    #[test]
+    fn description_names_are_rewritten() {
+        let y = "functions:\n- id: eval\n  description: uses hosts.csv, env_tag and C.vars.env_tag\n  conf: {}\n";
+        let mut c = conf(y);
+        let mut d = Diagnostics::default();
+        rewrite_pipeline(&mut c, &renames(), "f.yml", &mut d);
+        assert_eq!(
+            c["functions"][0]["description"],
+            "uses leaf__hosts.csv, leaf__env_tag and C.vars.leaf__env_tag"
+        );
+        assert!(d.items.is_empty());
+    }
+
+    #[test]
+    fn comment_names_are_rewritten_without_warning() {
+        let y = "functions:\n- id: comment\n  conf:\n    comment: |-\n      Reads hosts.csv (owned by you).\n      Variables: env_tag.\n";
+        let mut c = conf(y);
+        let mut d = Diagnostics::default();
+        rewrite_pipeline(&mut c, &renames(), "f.yml", &mut d);
+        assert_eq!(
+            c["functions"][0]["conf"]["comment"],
+            "Reads leaf__hosts.csv (owned by you).\nVariables: leaf__env_tag."
+        );
+        assert!(d.items.is_empty(), "{:?}", d.items);
+    }
+
+    #[test]
+    fn prose_leaves_plain_words_and_longer_names_alone() {
+        // `tag` is a pipeline name but also an English word; `hosts.csv_old` is a longer name.
+        let y = "functions:\n- id: comment\n  conf:\n    comment: tag each event; see hosts.csv_old and my_env_tag\n";
         let mut c = conf(y);
         let before = c.clone();
         let mut d = Diagnostics::default();
         rewrite_pipeline(&mut c, &renames(), "f.yml", &mut d);
         assert_eq!(c, before);
-        assert!(d.items.is_empty());
     }
 }
