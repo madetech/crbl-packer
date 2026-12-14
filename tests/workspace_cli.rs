@@ -179,3 +179,197 @@ fn init_unwritable_gitignore_leaves_nothing() {
     assert!(!t.path().join("crbl-packer.yml").exists());
     assert!(!t.path().join("packs").exists());
 }
+
+// ---- build / check ----
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for e in fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let dest = to.join(e.file_name());
+        if e.path().is_dir() {
+            copy_dir(&e.path(), &dest);
+        } else {
+            fs::copy(e.path(), dest).unwrap();
+        }
+    }
+}
+
+/// A member `src/<name>` copied from the leaf-basic fixture, `package.json` name = `name`.
+fn member(root: &Path, name: &str) {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/packs/leaf-basic");
+    let dir = root.join("src").join(name);
+    copy_dir(&fixture, &dir);
+    fs::write(
+        dir.join("package.json"),
+        format!(r#"{{"name":"{name}","version":"0.1.0"}}"#),
+    )
+    .unwrap();
+}
+
+fn break_member(root: &Path, name: &str) {
+    fs::write(
+        root.join("src").join(name).join("default/pipelines/route.yml"),
+        "id: default\nroutes:\n  - id: r\n    name: r\n    filter: 'true'\n    pipeline: \"@nope/x\"\n    final: true\n",
+    )
+    .unwrap();
+}
+
+fn ws(names: &[&str]) -> tempfile::TempDir {
+    let t = tempfile::tempdir().unwrap();
+    fs::write(
+        t.path().join("crbl-packer.yml"),
+        "workspace:\n  packs: src\n",
+    )
+    .unwrap();
+    fs::create_dir_all(t.path().join("src")).unwrap();
+    for n in names {
+        member(t.path(), n);
+    }
+    t
+}
+
+fn cli(cwd: &Path, args: &[&str]) -> assert_cmd::assert::Assert {
+    Command::cargo_bin("crbl-packer")
+        .unwrap()
+        .current_dir(cwd)
+        .args(args)
+        .assert()
+}
+
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn build_all_writes_dist() {
+    let t = ws(&["a", "b"]);
+    cli(t.path(), &["build"])
+        .success()
+        .stdout("wrote dist/a.crbl\nwrote dist/b.crbl\n");
+    for m in ["a", "b"] {
+        let single = t.path().join(format!("single-{m}.crbl"));
+        cli(
+            t.path(),
+            &["build", &format!("src/{m}"), "-o", single.to_str().unwrap()],
+        )
+        .success();
+        assert_eq!(
+            fs::read(t.path().join(format!("dist/{m}.crbl"))).unwrap(),
+            fs::read(single).unwrap()
+        );
+    }
+}
+
+#[test]
+fn build_from_inside_member_builds_all() {
+    let t = ws(&["a", "b"]);
+    cli(&t.path().join("src/a/default"), &["build"]).success();
+    assert_eq!(names_in(&t.path().join("dist")), ["a.crbl", "b.crbl"]);
+}
+
+#[test]
+fn build_pack_flag_builds_one() {
+    let t = ws(&["a", "b"]);
+    cli(t.path(), &["build", "--pack", "a"])
+        .success()
+        .stdout("wrote dist/a.crbl\n");
+    assert_eq!(names_in(&t.path().join("dist")), ["a.crbl"]);
+}
+
+#[test]
+fn build_error_leaves_dist_untouched() {
+    let t = ws(&["a", "b"]);
+    break_member(t.path(), "b");
+    fs::create_dir(t.path().join("dist")).unwrap();
+    fs::write(t.path().join("dist/a.crbl"), "old").unwrap();
+    cli(t.path(), &["build"])
+        .code(1)
+        .stderr(predicate::str::contains(
+            "error[unknown-alias] src/b/default/pipelines/route.yml:",
+        ));
+    assert_eq!(fs::read(t.path().join("dist/a.crbl")).unwrap(), b"old");
+    assert_eq!(names_in(&t.path().join("dist")), ["a.crbl"]);
+}
+
+#[test]
+fn build_prunes_stale_crbl_only() {
+    let t = ws(&["a"]);
+    let dist = t.path().join("dist");
+    fs::create_dir_all(dist.join("sub")).unwrap();
+    fs::write(dist.join("gone.crbl"), "x").unwrap();
+    fs::write(dist.join("notes.txt"), "x").unwrap();
+    fs::write(dist.join("sub/x.crbl"), "x").unwrap();
+    cli(t.path(), &["build"]).success();
+    assert_eq!(names_in(&dist), ["a.crbl", "notes.txt", "sub"]);
+    assert!(dist.join("sub/x.crbl").exists());
+}
+
+#[test]
+fn build_pack_flag_no_prune() {
+    let t = ws(&["a"]);
+    let dist = t.path().join("dist");
+    fs::create_dir(&dist).unwrap();
+    fs::write(dist.join("gone.crbl"), "x").unwrap();
+    cli(t.path(), &["build", "--pack", "a"]).success();
+    assert_eq!(names_in(&dist), ["a.crbl", "gone.crbl"]);
+}
+
+#[test]
+fn build_zero_members() {
+    let t = ws(&[]);
+    fs::create_dir(t.path().join("dist")).unwrap();
+    fs::write(t.path().join("dist/gone.crbl"), "x").unwrap();
+    cli(t.path(), &["build"])
+        .success()
+        .stdout("no packs in src/\n");
+    assert!(!t.path().join("dist/gone.crbl").exists());
+}
+
+#[test]
+fn build_name_mismatch_warns() {
+    let t = ws(&["a"]);
+    fs::write(t.path().join("src/a/package.json"), r#"{"name":"alpha"}"#).unwrap();
+    cli(t.path(), &["build"])
+        .success()
+        .stderr(predicate::str::contains(
+            "warning[pack-name-mismatch] src/a/package.json: package.json name 'alpha' differs from directory name 'a'",
+        ));
+    assert!(t.path().join("dist/a.crbl").exists());
+
+    let t = ws(&["a"]);
+    fs::write(t.path().join("src/a/package.json"), r#"{"name":"alpha"}"#).unwrap();
+    cli(t.path(), &["build", "--deny-warnings"]).code(1);
+    assert!(!t.path().join("dist").exists());
+}
+
+#[test]
+fn check_all_writes_nothing() {
+    let t = ws(&["a", "b"]);
+    cli(t.path(), &["check"]).success();
+    assert!(!t.path().join("dist").exists());
+    break_member(t.path(), "b");
+    cli(t.path(), &["check"]).code(1);
+    assert!(!t.path().join("dist").exists());
+}
+
+#[test]
+fn build_outside_workspace() {
+    let t = tempfile::tempdir().unwrap();
+    cli(t.path(), &["build"])
+        .code(1)
+        .stderr(predicate::str::contains("run crbl-packer init"));
+}
+
+#[test]
+fn usage_errors() {
+    let t = ws(&["a"]);
+    cli(t.path(), &["build", "src/a"]).code(2);
+    cli(t.path(), &["build", "-o", "x"]).code(2);
+    cli(t.path(), &["build", "src/a", "-o", "x", "--pack", "a"]).code(2);
+}

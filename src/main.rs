@@ -22,22 +22,29 @@ struct Cli {
 enum Command {
     /// Build a .crbl from a pack source directory
     Build {
-        /// Pack source directory
-        src: PathBuf,
+        /// Pack source directory (omit to build every pack in the workspace into dist/)
+        #[arg(requires = "out")]
+        src: Option<PathBuf>,
         /// Output .crbl path
-        #[arg(short, long)]
-        out: PathBuf,
+        #[arg(short, long, requires = "src")]
+        out: Option<PathBuf>,
         /// Also write the expanded pack tree into this directory
-        #[arg(long)]
+        #[arg(long, requires = "src")]
         out_dir: Option<PathBuf>,
+        /// Build only this workspace pack (no stale cleanup in dist/)
+        #[arg(long, conflicts_with = "src")]
+        pack: Option<String>,
         /// Treat warnings as errors (nothing is written)
         #[arg(long)]
         deny_warnings: bool,
     },
     /// Validate a pack source without writing anything
     Check {
-        /// Pack source directory
-        src: PathBuf,
+        /// Pack source directory (omit to check every pack in the workspace)
+        src: Option<PathBuf>,
+        /// Check only this workspace pack
+        #[arg(long, conflicts_with = "src")]
+        pack: Option<String>,
         /// Treat warnings as errors
         #[arg(long)]
         deny_warnings: bool,
@@ -75,14 +82,19 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
-    let (src, out, out_dir, deny) = match cli.command {
+    let (src, out, out_dir, pack, deny, is_build) = match cli.command {
         Command::Build {
             src,
             out,
             out_dir,
+            pack,
             deny_warnings,
-        } => (src, Some(out), out_dir, deny_warnings),
-        Command::Check { src, deny_warnings } => (src, None, None, deny_warnings),
+        } => (src, out, out_dir, pack, deny_warnings, true),
+        Command::Check {
+            src,
+            pack,
+            deny_warnings,
+        } => (src, None, None, pack, deny_warnings, false),
         Command::Init { packs } => {
             let root = std::env::current_dir().context("reading the current directory")?;
             for line in crbl_packer::workspace::init(&root, packs.as_deref())? {
@@ -96,6 +108,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             asset,
             src,
         } => return install(alias, &repo, asset, src),
+    };
+    let Some(src) = src else {
+        return workspace_run(pack.as_deref(), deny, is_build);
     };
     let outputs = [("-o", out.as_deref()), ("--out-dir", out_dir.as_deref())];
     for (flag, path) in outputs {
@@ -113,6 +128,42 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     if let Some(out) = out {
         write_outputs(&result.tree, &out, out_dir.as_deref())?;
         println!("wrote {}", out.display());
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn workspace_run(pack: Option<&str>, deny: bool, is_build: bool) -> anyhow::Result<ExitCode> {
+    use crbl_packer::workspace;
+    let cwd = std::env::current_dir().context("reading the current directory")?;
+    let ws = workspace::find(&cwd)?;
+    // Without --pack the whole workspace is covered, even from inside a member.
+    let selected = match pack {
+        Some(_) => ws.select(pack, &cwd, false)?,
+        None => None,
+    };
+    let prune = selected.is_none();
+    let members = match selected {
+        Some(m) => vec![m],
+        None => ws.members()?,
+    };
+    let opts = crbl_packer::BuildOptions {
+        cache_dir: default_cache_dir(),
+    };
+    let (built, diags) = workspace::build_members(&ws, &members, &opts);
+    for line in diags.sorted_lines() {
+        eprintln!("{line}");
+    }
+    if diags.has_errors() || (deny && diags.has_warnings()) {
+        return Ok(ExitCode::from(1));
+    }
+    if !is_build {
+        return Ok(ExitCode::SUCCESS);
+    }
+    if members.is_empty() {
+        println!("no packs in {}/", ws.packs_rel);
+    }
+    for line in workspace::write_dist(&ws, &built, prune)? {
+        println!("{line}");
     }
     Ok(ExitCode::SUCCESS)
 }

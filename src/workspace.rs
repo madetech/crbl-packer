@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 
+use crate::build::{BuildOptions, BuildResult, build_pack_with};
+use crate::diag::{Code, Diag, Diagnostics};
 use crate::layout::MANIFEST;
 
 pub const DEFAULT_PACKS: &str = "packs";
@@ -287,4 +289,97 @@ pub fn init(root: &Path, packs: Option<&str>) -> Result<Vec<String>> {
     }
     line.push(')');
     Ok(vec![line])
+}
+
+pub struct Built {
+    pub member: Member,
+    pub result: BuildResult,
+}
+
+/// Builds each member in memory. Diagnostics carry paths relative to the workspace root.
+pub fn build_members(
+    ws: &Workspace,
+    members: &[Member],
+    opts: &BuildOptions,
+) -> (Vec<Built>, Diagnostics) {
+    let mut built = Vec::new();
+    let mut diags = Diagnostics::default();
+    for member in members {
+        let prefix = format!("{}/{}", ws.packs_rel, member.name);
+        let mut result = build_pack_with(&member.dir, opts);
+        for d in std::mem::take(&mut result.diags.items) {
+            let file = match &d.file {
+                Some(f) => format!("{prefix}/{f}"),
+                None => prefix.clone(),
+            };
+            diags.push(Diag::new(d.code, Some(&file), d.message));
+        }
+        if let Some(name) = package_name(&member.dir)
+            && name != member.name
+        {
+            diags.push(Diag::new(
+                Code::PackNameMismatch,
+                Some(&format!("{prefix}/package.json")),
+                format!(
+                    "package.json name '{name}' differs from directory name '{}'",
+                    member.name
+                ),
+            ));
+        }
+        built.push(Built {
+            member: member.clone(),
+            result,
+        });
+    }
+    (built, diags)
+}
+
+/// The string `name` in `<dir>/package.json`, if it can be read.
+fn package_name(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join("package.json")).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    value.get("name")?.as_str().map(str::to_owned)
+}
+
+/// Writes every pack to `dist/<name>.crbl`: all temp files first, renames only once every
+/// write has succeeded. With `prune`, other `*.crbl` regular files directly in `dist/` go.
+pub fn write_dist(ws: &Workspace, built: &[Built], prune: bool) -> Result<Vec<String>> {
+    let dist = ws.dist_dir();
+    std::fs::create_dir_all(&dist).with_context(|| format!("creating {DIST}/"))?;
+    let mut staged = Vec::new();
+    for b in built {
+        let bytes = b
+            .result
+            .tree
+            .to_crbl_bytes()
+            .with_context(|| format!("packing {}", b.member.name))?;
+        let mut tmp = tempfile::NamedTempFile::new_in(&dist)
+            .with_context(|| format!("writing {DIST}/{}.crbl", b.member.name))?;
+        std::io::Write::write_all(&mut tmp, &bytes)
+            .with_context(|| format!("writing {DIST}/{}.crbl", b.member.name))?;
+        staged.push((b.member.name.as_str(), tmp));
+    }
+    let mut lines = Vec::new();
+    for (name, tmp) in staged {
+        let file = format!("{name}.crbl");
+        tmp.persist(dist.join(&file))
+            .map_err(|e| e.error)
+            .with_context(|| format!("writing {DIST}/{file}"))?;
+        lines.push(format!("wrote {DIST}/{file}"));
+    }
+    if prune {
+        let keep: std::collections::HashSet<String> = built
+            .iter()
+            .map(|b| format!("{}.crbl", b.member.name))
+            .collect();
+        for entry in std::fs::read_dir(&dist).with_context(|| format!("reading {DIST}/"))? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".crbl") && entry.file_type()?.is_file() && !keep.contains(&name) {
+                std::fs::remove_file(entry.path())
+                    .with_context(|| format!("removing {DIST}/{name}"))?;
+            }
+        }
+    }
+    Ok(lines)
 }
