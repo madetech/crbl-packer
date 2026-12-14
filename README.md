@@ -78,7 +78,9 @@ the one subdirectory that holds packs (dot-directories, `dist`, `node_modules` a
 considered); with none it creates an empty `packs/`, with several it fails with
 `several directories hold packs (a, b); pass --packs <dir>`. If the workspace already exists it
 prints `already initialised (packs: <dir>)` and changes nothing; a `crbl-packer.yml` without
-`workspace:` is a pack manifest and is refused.
+`workspace:` is a pack manifest and is refused. `init` also refuses, writing nothing, in a pack
+(`this directory is a pack (package.json); run init at the repository root`) and anywhere below
+an existing workspace root (`already inside the workspace at <path>`).
 
 **`new <name>`** - creates `<packs-dir>/<name>/` with a `package.json` (version `0.1.0`) and an empty
 `default/pipelines/route.yml`, and prints `created <packs-dir>/<name>`. The name follows the alias

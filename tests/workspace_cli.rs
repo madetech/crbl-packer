@@ -134,6 +134,34 @@ fn init_in_pack_dir() {
 }
 
 #[test]
+fn init_in_member_without_manifest() {
+    let t = tempfile::tempdir().unwrap();
+    pack(t.path(), "packs/a");
+    let member = t.path().join("packs/a");
+    let before = snapshot(t.path());
+    init(&member, &[]).code(1).stdout("").stderr(
+        "error: this directory is a pack (package.json); run init at the repository root\n",
+    );
+    assert_eq!(before, snapshot(t.path()));
+}
+
+#[test]
+fn init_inside_workspace() {
+    let t = tempfile::tempdir().unwrap();
+    pack(t.path(), "src/a");
+    init(t.path(), &[]).success();
+    let before = snapshot(t.path());
+    init(&t.path().join("src"), &[])
+        .code(1)
+        .stdout("")
+        .stderr(format!(
+            "error: already inside the workspace at {}\n",
+            t.path().canonicalize().unwrap().display()
+        ));
+    assert_eq!(before, snapshot(t.path()));
+}
+
+#[test]
 fn init_gitignore_variants() {
     let t = tempfile::tempdir().unwrap();
     pack(t.path(), "packs/a");

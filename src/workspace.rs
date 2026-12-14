@@ -180,6 +180,15 @@ pub fn init(root: &Path, packs: Option<&str>) -> Result<Vec<String>> {
             None => bail!("./{MANIFEST} is a pack manifest, not a workspace root"),
         };
     }
+    if root.join("package.json").exists() {
+        bail!("this directory is a pack (package.json); run init at the repository root");
+    }
+    let canon = root
+        .canonicalize()
+        .with_context(|| format!("cannot read {}", root.display()))?;
+    if let Some(ws) = canon.parent().and_then(|p| find(p).ok()) {
+        bail!("already inside the workspace at {}", ws.root.display());
+    }
 
     let packs = match packs {
         Some(p) => {
