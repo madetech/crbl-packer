@@ -4,6 +4,7 @@ pub mod diag;
 pub mod fetch;
 pub mod github;
 pub mod include;
+pub mod install;
 pub mod layout;
 pub mod manifest;
 pub mod manifest_edit;

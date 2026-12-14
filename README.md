@@ -3,7 +3,8 @@
 Cribl packs cannot depend on other packs. `crbl-packer` is a preprocessor: a pack *source* declares
 the packs it reuses, and the tool builds one flat, importable `.crbl` with the dependencies
 vendored in, namespaced, and wired up. Builds are deterministic (same inputs, byte-identical
-`.crbl`). Dependencies are local paths: a source directory or a `.crbl` file.
+`.crbl`). A dependency is a local path (a source directory or a `.crbl` file) or a remote `.crbl`
+pinned by its sha256.
 
 ## Manifest
 
@@ -14,6 +15,25 @@ deps:
   common:
     path: ../common-pack      # directory or .crbl, relative to this file
 ```
+
+A dependency can also be a remote `.crbl`, pinned by its sha256:
+
+```yaml
+deps:
+  gh:
+    url: https://github.com/madetech/cribl-ocsf-mapping-github/releases/download/v1.0.0/github-audit-ocsf-1.0.0.crbl
+    sha256: <64 hex characters>
+```
+
+Each dependency has exactly one of `path` or `url`, and a `url` needs a `sha256`. The URL must be
+`https` (`http` is accepted only for `localhost`, `127.0.0.1` and `::1`). `build` and `check`
+download it, refuse bytes whose hash differs (`dep-checksum-mismatch`), and cache it by hash in
+`$CRBL_PACKER_CACHE`, or by default `~/.cache/crbl-packer` (Linux) / `~/Library/Caches/crbl-packer`
+(macOS), as `sha256/<hex>.crbl`. Once cached, a dependency needs no network; a cached file whose
+hash is wrong is fetched again. A remote `.crbl` is vendored like a local one. To build with no
+network at all, commit the `.crbl` to your repository and use `path:` instead.
+
+`crbl-packer install` writes these entries for you (see [CLI](#cli)).
 
 The file must be named `crbl-packer.yml`; a `crbl-packer.yaml` is a `manifest-invalid` error. A pack
 without a manifest has no dependencies, so any `@alias/...` reference or `@include` in it is an
@@ -73,6 +93,7 @@ schemas, and anything inside JS expressions, are not rewritten in v1.
 ```
 crbl-packer build <SRC> -o <OUT> [--out-dir <DIR>] [--deny-warnings]
 crbl-packer check <SRC> [--deny-warnings]
+crbl-packer install <ALIAS> <OWNER>/<REPO>@<TAG> [--asset <NAME>] [<SRC>]
 ```
 
 - `build` writes `<OUT>` atomically and prints `wrote <OUT>`. `--out-dir` also writes the expanded
@@ -82,6 +103,18 @@ crbl-packer check <SRC> [--deny-warnings]
 - Dot-entries at any depth in a pack source (`.git/`, `.github/`, `.gitignore`, `.DS_Store`, ...)
   are ignored.
 - `check` validates and writes nothing.
+- `install` pins a `.crbl` from a GitHub release as a `url` + `sha256` dependency `<ALIAS>` in
+  `<SRC>/crbl-packer.yml` (`<SRC>` defaults to `.`), for example
+  `crbl-packer install jamf madetech/cribl-ocsf-mapping-jamf-protect-alerts@alerts-v0.6.1`.
+  The tag is required. It uses the release's only `.crbl` asset, or the one named by `--asset`.
+  The download is checked against every checksum the release publishes (the GitHub asset
+  `digest`, a `<asset>.sha256` asset, a `SHA256SUMS` line) and refused on any mismatch; with none
+  published it prints a note. The `.crbl` is checked, put in the cache, and the entry is added, or
+  replaces the alias's entry (this is how to upgrade). The manifest is edited as text, so comments
+  and other entries are kept; a `deps:` it cannot edit safely (flow style, quoted keys) is refused
+  with the entry to add by hand. `GITHUB_TOKEN`, if set, is sent to the GitHub API only (it raises
+  the rate limit); `CRBL_PACKER_GITHUB_API` overrides the API base URL. Any failure prints
+  `error: ...`, exits 1 and leaves the manifest untouched. Private repositories are not supported.
 - Diagnostics go to stderr, one per line, sorted. Exit 0 on success; exit 1 on any error, on an IO
   error, or on a warning with `--deny-warnings`; exit 2 on bad usage. Nothing is written unless the
   exit code is 0, and an existing `<OUT>` is left untouched on failure. The `.crbl` is written last, so a failed `--out-dir` write leaves no new `<OUT>`, though `<DIR>` may be partially written.
@@ -94,6 +127,8 @@ crbl-packer check <SRC> [--deny-warnings]
 | `invalid-alias` | error | alias breaks the naming rules |
 | `dep-not-found` | error | dependency path does not exist |
 | `dep-invalid` | error | dependency is not a readable pack dir or `.crbl` |
+| `dep-fetch-failed` | error | a `url` dependency could not be downloaded or cached |
+| `dep-checksum-mismatch` | error | a downloaded `url` dependency does not match its `sha256` |
 | `dep-cycle` | error | dependencies form a cycle |
 | `unknown-alias` | error | `@alias/...` names an alias not in the manifest |
 | `unknown-pipeline` | error | referenced pipeline does not exist in the dependency |

@@ -4,6 +4,9 @@ use std::process::ExitCode;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use crbl_packer::build_pack;
+use crbl_packer::fetch::default_cache_dir;
+use crbl_packer::github::{API_ENV, DEFAULT_API, parse_repo_ref};
+use crbl_packer::install::InstallArgs;
 
 #[derive(Parser)]
 #[command(
@@ -39,6 +42,20 @@ enum Command {
         #[arg(long)]
         deny_warnings: bool,
     },
+    /// Pin a GitHub release .crbl as a url + sha256 dependency in crbl-packer.yml
+    Install {
+        /// Alias to install the dependency under
+        alias: String,
+        /// GitHub release to install from
+        #[arg(value_name = "OWNER/REPO@TAG")]
+        repo: String,
+        /// Release asset to use when the release has more than one .crbl
+        #[arg(long)]
+        asset: Option<String>,
+        /// Pack source directory whose crbl-packer.yml is edited
+        #[arg(default_value = ".")]
+        src: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
@@ -60,6 +77,12 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             deny_warnings,
         } => (src, Some(out), out_dir, deny_warnings),
         Command::Check { src, deny_warnings } => (src, None, None, deny_warnings),
+        Command::Install {
+            alias,
+            repo,
+            asset,
+            src,
+        } => return install(alias, &repo, asset, src),
     };
     let outputs = [("-o", out.as_deref()), ("--out-dir", out_dir.as_deref())];
     for (flag, path) in outputs {
@@ -77,6 +100,28 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     if let Some(out) = out {
         write_outputs(&result.tree, &out, out_dir.as_deref())?;
         println!("wrote {}", out.display());
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn install(
+    alias: String,
+    repo: &str,
+    asset: Option<String>,
+    src: PathBuf,
+) -> anyhow::Result<ExitCode> {
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let args = InstallArgs {
+        alias,
+        repo: parse_repo_ref(repo).map_err(anyhow::Error::msg)?,
+        asset,
+        src,
+        api: env(API_ENV).unwrap_or_else(|| DEFAULT_API.to_owned()),
+        token: env("GITHUB_TOKEN"),
+        cache_dir: default_cache_dir(),
+    };
+    for line in crbl_packer::install::install(&args)? {
+        println!("{line}");
     }
     Ok(ExitCode::SUCCESS)
 }

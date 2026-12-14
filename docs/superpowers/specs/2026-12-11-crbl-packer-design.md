@@ -28,7 +28,8 @@ and deployed like any other pack.
 
 ## Non-goals (v1)
 
-- Fetching dependencies from git, HTTP or a registry. Deps are local paths.
+- Fetching dependencies from git, HTTP or a registry. Deps are local paths. (HTTP `.crbl` deps were
+  added later: see `2026-12-14-remote-deps-design.md`.)
 - Version resolution or lockfiles.
 - Deploying to Cribl (API upload). Output is a file; deployment is the caller's pipeline.
 - Round-tripping: the generated pack is not meant to be edited in the Cribl UI and fed back.
