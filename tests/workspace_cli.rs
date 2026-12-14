@@ -917,6 +917,29 @@ fn upgrade_bad_manifest_reports_and_continues() {
         .stderr(predicate::str::contains("error: a: "));
 }
 
+#[cfg(unix)]
+#[test]
+fn upgrade_unreadable_manifest_reports_and_continues() {
+    let t = ws(&["a", "b"]);
+    let cache = tempfile::tempdir().unwrap();
+    let stub = Stub::start();
+    list_route(&stub, "o/r", &["v1.0.0", "v1.1.0"]);
+    fs::create_dir(t.path().join("src/a/crbl-packer.yml")).unwrap();
+    set_manifest(
+        t.path(),
+        "b",
+        &pin_manifest(&stub, "o/r", "v1.0.0", "p-1.0.0.crbl"),
+    );
+    add_cmd(t.path(), &stub, cache.path(), &["upgrade"])
+        .code(1)
+        .stdout(predicate::str::ends_with(
+            "upgraded b/gh: v1.0.0 -> v1.1.0\n",
+        ))
+        .stderr(predicate::str::starts_with(
+            "error: a: reading crbl-packer.yml: ",
+        ));
+}
+
 #[test]
 fn upgrade_alias_that_is_a_path_dep_is_not_an_error() {
     let t = ws(&["a"]);

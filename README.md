@@ -133,7 +133,8 @@ skipped; it is an error if no pack in scope has it).
   `<pack>/<alias>: up to date (<tag>)`, or `note: <pack>/<alias> is not a GitHub release, skipped`.
   `path` dependencies are skipped silently.
 - A failure prints `error: <pack>/<alias>: ...` to stderr, leaves that manifest alone, carries on
-  with the rest, and makes the exit code 1.
+  with the rest, and makes the exit code 1. A pack without `crbl-packer.yml` is skipped; one whose
+  manifest cannot be read or parsed gets `error: <pack>: ...` the same way.
 
 `--pack` on `add` and `remove` defaults to the pack containing the current directory, else the
 workspace's only pack; with several it fails with

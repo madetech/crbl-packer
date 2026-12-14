@@ -144,8 +144,14 @@ pub fn upgrade(
     let mut listings: HashMap<(String, String), Result<Vec<Release>, String>> = HashMap::new();
     for pack in packs {
         let path = pack.dir.join(MANIFEST);
-        let Ok(bytes) = std::fs::read(&path) else {
-            continue;
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                lines.push(format!("error: {}: reading {MANIFEST}: {e}", pack.name));
+                failed = true;
+                continue;
+            }
         };
         let mut diags = Diagnostics::default();
         let Some(manifest) = parse_manifest(&bytes, &pack.dir, &mut diags) else {
