@@ -56,12 +56,29 @@ struct Section {
     child: Option<String>,
     /// (key, first line, last non-blank line) for each entry.
     entries: Vec<(String, usize, usize)>,
+    /// `deps: {}`: what follows the `{}` on that line (blank or a comment).
+    empty_flow: Option<String>,
+}
+
+/// What follows `deps:` (and `{}` if `flow`): "" or a comment with its leading space;
+/// `None` if anything else follows.
+fn deps_comment(line: &str, flow: bool) -> Option<&str> {
+    let rest = &line["deps:".len()..];
+    let rest = if flow {
+        rest.trim_start().strip_prefix("{}")?
+    } else {
+        rest
+    };
+    let t = rest.trim();
+    (t.is_empty() || (t.starts_with('#') && rest.starts_with([' ', '\t'])))
+        .then_some(rest.trim_end())
 }
 
 /// Scans the `deps:` section at `lines[d]`, refusing what cannot be edited at text level.
 fn scan_deps(lines: &[String], d: usize, by_hand: &dyn Fn() -> String) -> Result<Section, String> {
+    let empty_flow = deps_comment(&lines[d], true).map(str::to_owned);
     let rest = lines[d]["deps:".len()..].trim();
-    if !rest.is_empty() && !rest.starts_with('#') {
+    if empty_flow.is_none() && !rest.is_empty() && !rest.starts_with('#') {
         return Err(format!("`deps:` is not a block mapping; {}", by_hand()));
     }
     // The section runs to the next column-0 line that is not blank or a comment.
@@ -94,10 +111,14 @@ fn scan_deps(lines: &[String], d: usize, by_hand: &dyn Fn() -> String) -> Result
             .ok_or_else(|| format!("cannot edit line `{}`; {}", lines[i], by_hand()))?;
         entries.push((key.to_owned(), i, i));
     }
+    if empty_flow.is_some() && !entries.is_empty() {
+        return Err(format!("`deps:` is not a block mapping; {}", by_hand()));
+    }
     Ok(Section {
         indent,
         child,
         entries,
+        empty_flow,
     })
 }
 
@@ -137,7 +158,11 @@ pub fn upsert_url_dep(
                 indent,
                 child,
                 entries,
+                empty_flow,
             } = scan_deps(&lines, d, &by_hand)?;
+            if let Some(comment) = empty_flow {
+                lines[d] = format!("deps:{comment}");
+            }
             let child = child.unwrap_or_else(|| "  ".to_owned());
             let new = entry(alias, url, sha256, &indent, &child);
             match entries.iter().find(|e| e.0 == alias) {
@@ -190,12 +215,15 @@ pub fn upsert_url_dep(
 }
 
 /// Removes the `alias` dependency from the manifest text `text`. Everything else is kept;
-/// removing the last entry leaves `deps: {}`.
+/// removing the last entry leaves `deps: {}` (keeping a comment on the `deps:` line).
 pub fn remove_dep(text: &str, alias: &str) -> Result<String, String> {
     let by_hand = || format!("remove `{alias}` from crbl-packer.yml by hand");
     let before =
         parse(text).map_err(|why| format!("crbl-packer.yml is invalid ({why}); fix it first"))?;
     let unknown = || format!("no dependency named {alias}");
+    if !before.deps.iter().any(|x| x.alias == alias) {
+        return Err(unknown());
+    }
     let crlf = text.contains("\r\n");
     let norm = text.replace("\r\n", "\n");
     let mut lines: Vec<String> = norm.lines().map(str::to_owned).collect();
@@ -208,7 +236,8 @@ pub fn remove_dep(text: &str, alias: &str) -> Result<String, String> {
     let only = entries.len() == 1;
     lines.drain(first..=last);
     if only {
-        lines[d] = "deps: {}".to_owned();
+        let comment = deps_comment(&lines[d], false).unwrap_or_default();
+        lines[d] = format!("deps: {{}}{comment}");
     }
 
     let mut out = lines.join("\n") + "\n";
@@ -320,10 +349,28 @@ mod tests {
 
     #[test]
     fn refuses_flow_style() {
-        for old in ["deps: {a: {path: x}}\n", "deps: {}\n"] {
-            let e = up(Some(old)).unwrap_err();
-            assert!(e.contains(&format!("url: {URL}")), "{e}");
-        }
+        let e = up(Some("deps: {a: {path: x}}\n")).unwrap_err();
+        assert!(e.contains(&format!("url: {URL}")), "{e}");
+    }
+
+    #[test]
+    fn adds_to_empty_flow_map() {
+        let (t, u) = up(Some("# top\ndeps: {}\n# end\n")).unwrap();
+        assert_eq!(t, format!("# top\ndeps:\n{}# end\n", entry("  ", "  ")));
+        assert_eq!(u, Upsert::Added);
+    }
+
+    #[test]
+    fn adds_to_empty_flow_map_keeping_comment() {
+        let (t, _) = up(Some("deps: {}  # note\n")).unwrap();
+        assert_eq!(t, format!("deps:  # note\n{}", entry("  ", "  ")));
+    }
+
+    #[test]
+    fn remove_last_then_add_again() {
+        let empty = remove_dep("deps:\n  a:\n    path: ../a\n", "a").unwrap();
+        let (t, _) = up(Some(&empty)).unwrap();
+        assert_eq!(t, format!("deps:\n{}", entry("  ", "  ")));
     }
 
     #[test]
@@ -398,6 +445,24 @@ mod tests {
             remove_dep("# end\n", "zz").unwrap_err(),
             "no dependency named zz"
         );
+    }
+
+    #[test]
+    fn remove_from_empty_flow_map_is_unknown() {
+        assert_eq!(
+            remove_dep("deps: {}\n", "a").unwrap_err(),
+            "no dependency named a"
+        );
+        assert_eq!(
+            remove_dep("deps: {a: {path: ../a}}\n", "zz").unwrap_err(),
+            "no dependency named zz"
+        );
+    }
+
+    #[test]
+    fn remove_last_keeps_comment_on_deps_line() {
+        let out = remove_dep("deps: # note\n  a:\n    path: ../a\n", "a").unwrap();
+        assert_eq!(out, "deps: {} # note\n");
     }
 
     #[test]
