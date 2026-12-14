@@ -6,6 +6,7 @@ pub mod github;
 pub mod include;
 pub mod layout;
 pub mod manifest;
+pub mod manifest_edit;
 pub mod resolve;
 pub mod tree;
 pub mod vendor;
