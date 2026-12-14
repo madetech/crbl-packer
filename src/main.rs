@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -142,6 +143,12 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::New { name } => {
             let cwd = std::env::current_dir().context("reading the current directory")?;
             let ws = crbl_packer::workspace::find(&cwd)?;
+            let name = crbl_packer::workspace::ask_underscore(
+                &name,
+                std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
+                &mut std::io::stdin().lock(),
+                &mut std::io::stderr(),
+            )?;
             println!("{}", crbl_packer::workspace::new_pack(&ws, &name)?);
             return Ok(ExitCode::SUCCESS);
         }

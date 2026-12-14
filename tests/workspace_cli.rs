@@ -521,6 +521,16 @@ fn new_rejects_bad_name() {
 }
 
 #[test]
+fn new_with_dash_without_terminal_keeps_name_and_hints() {
+    let t = src_workspace();
+    run_in(t.path(), &["new", "acme-dns"])
+        .success()
+        .stdout("created src/acme-dns\n")
+        .stderr(predicate::str::contains("acme_dns"));
+    assert!(t.path().join("src/acme-dns/package.json").is_file());
+}
+
+#[test]
 fn new_rejects_existing() {
     let t = src_workspace();
     pack(t.path(), "src/fw");

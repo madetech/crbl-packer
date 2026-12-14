@@ -455,6 +455,39 @@ pub fn scaffold(name: &str) -> Vec<(&'static str, String)> {
 }
 
 /// Creates an empty pack `name` in the packs directory; returns the line to print.
+/// For a pack name with `-`, offer the same name with `_` (a JavaScript identifier, like the
+/// vendored names built from it). On a terminal, ask (default yes; no answer keeps the name).
+/// Without one, keep the name and print a hint.
+pub fn ask_underscore(
+    name: &str,
+    interactive: bool,
+    input: &mut dyn std::io::BufRead,
+    err: &mut dyn std::io::Write,
+) -> Result<String> {
+    let suggested = name.replace('-', "_");
+    if suggested == name || !crate::manifest::valid_alias(&suggested) {
+        return Ok(name.to_owned());
+    }
+    if !interactive {
+        writeln!(
+            err,
+            "hint: prefer `_` to `-` in pack names, for example {suggested}"
+        )?;
+        return Ok(name.to_owned());
+    }
+    write!(err, "{name} has `-`; use {suggested} instead? [Y/n] ")?;
+    err.flush()?;
+    let mut answer = String::new();
+    if input.read_line(&mut answer)? == 0 {
+        writeln!(err)?;
+        return Ok(name.to_owned());
+    }
+    Ok(match answer.trim().to_ascii_lowercase().as_str() {
+        "" | "y" | "yes" => suggested,
+        _ => name.to_owned(),
+    })
+}
+
 pub fn new_pack(ws: &Workspace, name: &str) -> Result<String> {
     if !crate::manifest::valid_alias(name) {
         bail!(

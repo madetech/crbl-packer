@@ -191,3 +191,45 @@ fn scaffold_matches_e2e_case() {
         );
     }
 }
+
+fn ask(name: &str, interactive: bool, input: &str) -> (String, String) {
+    let mut err = Vec::new();
+    let got =
+        crbl_packer::workspace::ask_underscore(name, interactive, &mut input.as_bytes(), &mut err)
+            .unwrap();
+    (got, String::from_utf8(err).unwrap())
+}
+
+#[test]
+fn underscore_prompt_accepts_yes_and_default() {
+    for answer in ["y\n", "Y\n", "yes\n", "\n"] {
+        let (got, err) = ask("acme-dns", true, answer);
+        assert_eq!(got, "acme_dns", "{answer:?}");
+        assert!(err.contains("use acme_dns instead? [Y/n]"), "{err}");
+    }
+}
+
+#[test]
+fn underscore_prompt_keeps_name_on_no_or_eof() {
+    for answer in ["n\n", "no\n", ""] {
+        assert_eq!(ask("acme-dns", true, answer).0, "acme-dns", "{answer:?}");
+    }
+}
+
+#[test]
+fn underscore_hint_without_terminal() {
+    let (got, err) = ask("acme-dns", false, "");
+    assert_eq!(got, "acme-dns");
+    assert!(err.contains("acme_dns"), "{err}");
+    assert!(!err.contains("[Y/n]"), "{err}");
+}
+
+#[test]
+fn no_underscore_prompt_when_not_needed() {
+    assert_eq!(
+        ask("acme_dns", true, "n\n"),
+        ("acme_dns".into(), String::new())
+    );
+    // `a-_b` would become `a__b`, which is not a valid name.
+    assert_eq!(ask("a-_b", true, "y\n"), ("a-_b".into(), String::new()));
+}
