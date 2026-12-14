@@ -11,5 +11,6 @@ pub mod manifest_edit;
 pub mod resolve;
 pub mod tree;
 pub mod vendor;
+pub mod workspace;
 pub mod yaml;
 pub use build::{BuildOptions, BuildResult, build_pack, build_pack_with};
