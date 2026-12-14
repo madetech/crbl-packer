@@ -347,3 +347,7 @@ The `package.json` name of a case must be the same as its directory name.
 
 **Releases.** Each push to `main` publishes a pre-release, `v<MAJOR>.<MINOR>.<PATCH>-beta-<commit>`.
 A `v*` tag publishes a full release.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
