@@ -963,3 +963,146 @@ fn upgrade_alias_that_is_a_path_dep_is_not_an_error() {
         .stderr("");
     assert_eq!(pack_manifest(t.path(), "a"), text);
 }
+
+// ---- realias ----
+
+/// `src/common` (leaf fixture) and `src/app`, which depends on it as `my-leaf` and refers to it
+/// in every supported way.
+fn realias_ws() -> tempfile::TempDir {
+    let t = ws(&["common"]);
+    let app = t.path().join("src/app");
+    fs::create_dir_all(app.join("default/pipelines/main")).unwrap();
+    fs::write(
+        app.join("package.json"),
+        r#"{"name":"app","version":"0.1.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("crbl-packer.yml"),
+        "deps:\n  my-leaf: # the leaf\n    path: ../common\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("default/pipelines/route.yml"),
+        "id: default\nroutes:\n  - id: r\n    name: r\n    filter: 'true'\n    pipeline: \"@my-leaf/tag\"\n    final: true\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("default/pipelines/main/conf.yml"),
+        "# keep this comment\nfunctions:\n  - id: chain\n    conf:\n      processor: \"@my-leaf/normalize\"\n  - id: lookup\n    conf:\n      file: \"@my-leaf/hosts.csv\"\n  - id: \"@include\"\n    conf:\n      from: my-leaf\n      pipeline: tag\n  - id: eval\n    description: reads my-leaf__env_tag\n    filter: \"C.vars['my-leaf__env_tag'] == 'prod'\"\n    conf:\n      add:\n        - name: e\n          value: \"C.vars['my-leaf__env_tag']\"\n",
+    )
+    .unwrap();
+    t
+}
+
+fn tree_text(dir: &Path) -> String {
+    snapshot(dir)
+        .into_iter()
+        .map(|(_, b)| String::from_utf8_lossy(&b).into_owned())
+        .collect()
+}
+
+#[test]
+fn realias_rewrites_manifest_and_every_reference() {
+    let t = realias_ws();
+    let app = t.path().join("src/app");
+    cli(t.path(), &["check", "--pack", "app"]).success();
+    cli(
+        t.path(),
+        &["realias", "my-leaf", "my_leaf", "--pack", "app"],
+    )
+    .success()
+    .stdout(predicate::str::contains(
+        "realiased my-leaf to my_leaf in app",
+    ));
+    assert_eq!(
+        fs::read_to_string(app.join("crbl-packer.yml")).unwrap(),
+        "deps:\n  my_leaf: # the leaf\n    path: ../common\n"
+    );
+    let conf = fs::read_to_string(app.join("default/pipelines/main/conf.yml")).unwrap();
+    assert!(conf.starts_with("# keep this comment\n"), "{conf}");
+    assert!(conf.contains("from: my_leaf\n"), "{conf}");
+    assert!(conf.contains("C.vars['my_leaf__env_tag']"), "{conf}");
+    assert!(!tree_text(&app).contains("my-leaf"), "{}", tree_text(&app));
+    cli(t.path(), &["check", "--pack", "app"])
+        .success()
+        .stderr("");
+}
+
+#[test]
+fn realias_refuses_what_it_cannot_rewrite_and_writes_nothing() {
+    let t = realias_ws();
+    let app = t.path().join("src/app");
+    // A block scalar: the alias is not on the `from:` line.
+    fs::write(
+        app.join("default/pipelines/main/conf.yml"),
+        "functions:\n  - id: \"@include\"\n    conf:\n      from: >-\n        my-leaf\n      pipeline: tag\n",
+    )
+    .unwrap();
+    let before = snapshot(&app);
+    cli(
+        t.path(),
+        &["realias", "my-leaf", "my_leaf", "--pack", "app"],
+    )
+    .code(1)
+    .stderr(predicate::str::contains("default/pipelines/main/conf.yml"));
+    assert_eq!(before, snapshot(&app));
+}
+
+#[test]
+fn realias_unknown_alias() {
+    let t = realias_ws();
+    cli(t.path(), &["realias", "nope", "x", "--pack", "app"])
+        .code(1)
+        .stderr(predicate::str::contains("no dependency named nope"));
+}
+
+// ---- rename ----
+
+/// `src/common` and `src/app`, which depends on it by path.
+fn rename_ws() -> tempfile::TempDir {
+    let t = ws(&["common", "app"]);
+    fs::write(
+        t.path().join("src/app/crbl-packer.yml"),
+        "deps:\n  leaf: # shared code\n    path: ../common\n",
+    )
+    .unwrap();
+    t
+}
+
+#[test]
+fn rename_moves_pack_and_updates_package_json_and_path_deps() {
+    let t = rename_ws();
+    cli(t.path(), &["rename", "common", "shared"])
+        .success()
+        .stdout(predicate::str::contains("renamed common to shared"))
+        .stdout(predicate::str::contains("src/app/crbl-packer.yml"))
+        .stderr(predicate::str::contains("Cribl"));
+    let src = t.path().join("src");
+    assert!(!src.join("common").exists());
+    assert_eq!(
+        fs::read_to_string(src.join("shared/package.json")).unwrap(),
+        r#"{"name":"shared","version":"0.1.0"}"#
+    );
+    assert_eq!(
+        fs::read_to_string(src.join("app/crbl-packer.yml")).unwrap(),
+        "deps:\n  leaf: # shared code\n    path: ../shared\n"
+    );
+    cli(t.path(), &["check"]).success().stderr("");
+}
+
+#[test]
+fn rename_refuses_and_writes_nothing() {
+    for (args, why) in [
+        (["rename", "nope", "x"], "no pack named nope"),
+        (["rename", "common", "app"], "already exists"),
+        (["rename", "common", "Bad"], "invalid pack name"),
+    ] {
+        let t = rename_ws();
+        let before = snapshot(&t.path().join("src"));
+        cli(t.path(), &args)
+            .code(1)
+            .stderr(predicate::str::contains(why));
+        assert_eq!(before, snapshot(&t.path().join("src")), "{args:?}");
+    }
+}

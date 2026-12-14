@@ -8,6 +8,7 @@ pub mod install;
 pub mod layout;
 pub mod manifest;
 pub mod manifest_edit;
+pub mod realias;
 pub mod resolve;
 pub mod tree;
 pub mod upgrade;

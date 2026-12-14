@@ -488,11 +488,15 @@ pub fn ask_underscore(
     })
 }
 
+fn invalid_name(name: &str) -> String {
+    format!(
+        "invalid pack name {name:?}: use lowercase letters, digits, '-' and '_', starting and ending with a letter or digit, without '__'"
+    )
+}
+
 pub fn new_pack(ws: &Workspace, name: &str) -> Result<String> {
     if !crate::manifest::valid_alias(name) {
-        bail!(
-            "invalid pack name {name:?}: use lowercase letters, digits, '-' and '_', starting and ending with a letter or digit, without '__'"
-        );
+        bail!(invalid_name(name));
     }
     let dir = ws.packs_dir().join(name);
     if dir.exists() {
@@ -506,4 +510,127 @@ pub fn new_pack(ws: &Workspace, name: &str) -> Result<String> {
         std::fs::write(&path, contents).with_context(|| format!("writing {}", path.display()))?;
     }
     Ok(format!("created {}/{name}", ws.packs_rel))
+}
+
+/// `package.json` text with `name` set to `new`, and `displayName` too if it was `old`. Edits
+/// the text, so the layout stays; errors if the result is not exactly that change.
+pub fn renamed_package_json(text: &str, old: &str, new: &str) -> Result<String> {
+    let by_hand = || anyhow!("cannot edit package.json; set its name to {new} by hand");
+    let parse = |t: &str| serde_json::from_str::<serde_json::Value>(t).map_err(|_| by_hand());
+    let mut want = parse(text)?;
+    let obj = want.as_object_mut().ok_or_else(by_hand)?;
+    obj.insert("name".into(), new.into());
+    let display = obj.get("displayName").and_then(|v| v.as_str()) == Some(old);
+    if display {
+        obj.insert("displayName".into(), new.into());
+    }
+    let field = |key: &str| {
+        regex::Regex::new(&format!(r#""{key}"(\s*:\s*)"[^"\\]*""#)).expect("valid regex")
+    };
+    let mut out = field("name")
+        .replacen(text, 1, format!(r#""name"${{1}}"{new}""#))
+        .into_owned();
+    if display {
+        out = field("displayName")
+            .replacen(&out, 1, format!(r#""displayName"${{1}}"{new}""#))
+            .into_owned();
+    }
+    if parse(&out)? != want {
+        return Err(by_hand());
+    }
+    Ok(out)
+}
+
+/// Renames the workspace pack `old` to `new`: its directory, its `package.json`, and the `path`
+/// of each other pack's dependency on it. Writes nothing on error. Returns the lines to print
+/// on stdout and on stderr.
+pub fn rename_pack(ws: &Workspace, old: &str, new: &str) -> Result<(Vec<String>, Vec<String>)> {
+    let members = ws.members()?;
+    let Some(m) = members.iter().find(|m| m.name == old) else {
+        bail!("no pack named {old} in {}/", ws.packs_rel);
+    };
+    if !crate::manifest::valid_alias(new) {
+        bail!(invalid_name(new));
+    }
+    let to = ws.packs_dir().join(new);
+    if to.exists() {
+        bail!("{}/{new} already exists", ws.packs_rel);
+    }
+    let read =
+        |p: &Path| std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()));
+
+    // (path, old text, new text, path to show)
+    let mut writes: Vec<(PathBuf, String, String, String)> = Vec::new();
+    let pj = m.dir.join("package.json");
+    let pj_text = read(&pj)?;
+    let pj_new = renamed_package_json(&pj_text, old, new)?;
+    writes.push((pj, pj_text, pj_new, String::new()));
+
+    let target = m.dir.canonicalize().unwrap_or_else(|_| m.dir.clone());
+    for other in members.iter().filter(|o| o.name != old) {
+        let path = other.dir.join(MANIFEST);
+        if !path.is_file() {
+            continue;
+        }
+        let text = read(&path)?;
+        let mut scratch = Diagnostics::default();
+        // An empty base keeps each path as written.
+        let Some(manifest) =
+            crate::manifest::parse_manifest(text.as_bytes(), Path::new(""), &mut scratch)
+        else {
+            continue;
+        };
+        let mut out = text.clone();
+        for dep in &manifest.deps {
+            let crate::manifest::DepSource::Path(raw) = &dep.source else {
+                continue;
+            };
+            let resolved = other.dir.join(raw);
+            if resolved.canonicalize().ok().as_ref() != Some(&target) {
+                continue;
+            }
+            let moved = raw.with_file_name(new);
+            let moved = moved
+                .to_str()
+                .context("path is not UTF-8")?
+                .replace('\\', "/");
+            out = crate::manifest_edit::set_dep_path(&out, &dep.alias, &moved)
+                .map_err(|e| anyhow!("{}/{}/{MANIFEST}: {e}", ws.packs_rel, other.name))?;
+        }
+        if out != text {
+            let shown = format!("{}/{}/{MANIFEST}", ws.packs_rel, other.name);
+            writes.push((path, text, out, shown));
+        }
+    }
+
+    let undo = |n: usize| {
+        for (p, old_text, _, _) in &writes[..n] {
+            let _ = std::fs::write(p, old_text);
+        }
+    };
+    for (i, (p, _, new_text, _)) in writes.iter().enumerate() {
+        if let Err(e) = std::fs::write(p, new_text) {
+            undo(i);
+            return Err(e).with_context(|| format!("writing {}", p.display()));
+        }
+    }
+    if let Err(e) = std::fs::rename(&m.dir, &to) {
+        undo(writes.len());
+        return Err(e).with_context(|| format!("moving {} to {}", m.dir.display(), to.display()));
+    }
+
+    let mut out = vec![format!("renamed {old} to {new}")];
+    out.extend(
+        writes
+            .iter()
+            .filter(|w| !w.3.is_empty())
+            .map(|w| format!("  changed {}", w.3)),
+    );
+    let mut err = vec![format!(
+        "warning: Cribl identifies a pack by its name. After you deploy {new}, Cribl has a new pack: remove {old} from Cribl and change what refers to it"
+    )];
+    if ws.dist_dir().join(format!("{old}.crbl")).exists() {
+        err.push(format!("note: build removes {DIST}/{old}.crbl"));
+    }
+    Ok((out, err))
 }

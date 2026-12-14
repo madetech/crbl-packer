@@ -81,7 +81,8 @@ pub fn rewrite_expr(expr: &str, r: &Renames) -> String {
     out
 }
 
-fn is_identifier(s: &str) -> bool {
+/// Is `s` a JavaScript identifier (so `C.vars.<s>` parses)?
+pub(crate) fn is_identifier(s: &str) -> bool {
     let mut chars = s.chars();
     chars
         .next()

@@ -102,6 +102,8 @@ crbl-packer build
 | `check` | Validates all packs. It writes no files. |
 | `add <alias> <owner>/<repo>[@<tag>]` | Adds a `.crbl` from a GitHub release as a dependency of a pack. |
 | `remove <alias>` | Removes a dependency from a pack. |
+| `realias <old> <new>` | Changes the alias of a dependency, and each reference to it in the pack. |
+| `rename <old> <new>` | Changes the name of a pack. |
 | `upgrade [<alias>]` | Changes dependencies to the newest release in their tag series. |
 
 **`build`**
@@ -123,6 +125,23 @@ crbl-packer build
 - If you remove the last dependency, `remove` writes `deps: {}`. You can use `add` again after this.
 - `remove` does not change references to the alias. Use `check` to find them.
 
+**`realias`**
+
+- `realias` changes the alias in `crbl-packer.yml`, and these references in the files of the pack:
+  `@<old>/` references, `from: <old>` in `@include` and names that start with `<old>__`.
+- If the new alias contains `-`, `realias` changes `C.vars.<old>__x` to `C.vars['<new>__x']`.
+- `realias` keeps comments and layout. If it cannot change a reference, it shows the file and
+  writes no files.
+
+**`rename`**
+
+- `rename` moves the pack directory, and changes `name` in `package.json`. If `displayName` is the
+  old name, `rename` changes it too.
+- `rename` changes the `path` of each dependency on the pack in the other packs of the workspace.
+- Cribl identifies a pack by its name. After you deploy the renamed pack, Cribl has a new pack.
+  Remove the old pack from Cribl, and change the items that refer to it.
+- If you do not use `--pack`, `build` deletes the old `.crbl` file from `dist/`.
+
 **`upgrade`**
 
 - A tag series is the tag without its version. For example, `alerts-v0.6.1` is in the series
@@ -140,7 +159,7 @@ crbl-packer build
 `upgrade` uses the pack that contains the current directory. Outside a pack, it uses all packs. To
 use one pack, add `--pack <name>`.
 
-`add` and `remove` use one pack:
+`add`, `remove` and `realias` use one pack:
 
 1. The pack that you give with `--pack <name>`.
 2. Or the pack that contains the current directory.
@@ -239,6 +258,8 @@ crbl-packer build [--pack <NAME>] [--deny-warnings]
 crbl-packer check [--pack <NAME>] [--deny-warnings]
 crbl-packer add <ALIAS> <OWNER>/<REPO>[@<TAG>] [--pack <NAME>] [--asset <NAME>]
 crbl-packer remove <ALIAS> [--pack <NAME>]
+crbl-packer realias <OLD> <NEW> [--pack <NAME>]
+crbl-packer rename <OLD> <NEW>
 crbl-packer upgrade [<ALIAS>] [--pack <NAME>]
 crbl-packer build <SRC> -o <OUT> [--out-dir <DIR>] [--deny-warnings]
 crbl-packer check <SRC> [--deny-warnings]

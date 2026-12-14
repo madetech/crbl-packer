@@ -83,6 +83,23 @@ enum Command {
         #[arg(long)]
         pack: Option<String>,
     },
+    /// Rename a workspace pack: its directory, package.json and path dependencies on it
+    Rename {
+        /// Current pack name
+        old: String,
+        /// New pack name
+        new: String,
+    },
+    /// Change the alias of a dependency, and every reference to it in the pack
+    Realias {
+        /// Current alias
+        old: String,
+        /// New alias
+        new: String,
+        /// Workspace pack to edit (default: the pack containing the current directory)
+        #[arg(long)]
+        pack: Option<String>,
+    },
     /// Move GitHub release dependencies to the newest release in their tag series
     Upgrade {
         /// Only upgrade the dependency with this alias
@@ -161,6 +178,25 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Remove { alias, pack } => {
             let (name, dir) = select_pack(pack.as_deref())?;
             println!("{}", crbl_packer::install::remove(&dir, &name, &alias)?);
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::Rename { old, new } => {
+            let cwd = std::env::current_dir().context("reading the current directory")?;
+            let ws = crbl_packer::workspace::find(&cwd)?;
+            let (out, err) = crbl_packer::workspace::rename_pack(&ws, &old, &new)?;
+            for line in out {
+                println!("{line}");
+            }
+            for line in err {
+                eprintln!("{line}");
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::Realias { old, new, pack } => {
+            let (name, dir) = select_pack(pack.as_deref())?;
+            for line in crbl_packer::realias::realias(&dir, &name, &old, &new)? {
+                println!("{line}");
+            }
             return Ok(ExitCode::SUCCESS);
         }
         Command::Upgrade { alias, pack } => return upgrade(alias.as_deref(), pack.as_deref()),

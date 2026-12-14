@@ -262,6 +262,133 @@ pub fn remove_dep(text: &str, alias: &str) -> Result<String, String> {
     Ok(out)
 }
 
+type Deps = Vec<(String, DepSource)>;
+
+/// Applies `edit` to the lines of the `alias` entry (first line, last line) and checks that the
+/// parsed result is `expect(before)`. Keeps CRLF line ends.
+fn edit_entry(
+    text: &str,
+    alias: &str,
+    by_hand: &dyn Fn() -> String,
+    edit: &dyn Fn(&mut [String]) -> Result<(), String>,
+    expect: &dyn Fn(Deps) -> Deps,
+) -> Result<String, String> {
+    let before =
+        parse(text).map_err(|why| format!("crbl-packer.yml is invalid ({why}); fix it first"))?;
+    let unknown = || format!("no dependency named {alias}");
+    if !before.deps.iter().any(|x| x.alias == alias) {
+        return Err(unknown());
+    }
+    let crlf = text.contains("\r\n");
+    let norm = text.replace("\r\n", "\n");
+    let mut lines: Vec<String> = norm.lines().map(str::to_owned).collect();
+    let d = lines
+        .iter()
+        .position(|l| l.starts_with("deps:"))
+        .ok_or_else(unknown)?;
+    let entries = scan_deps(&lines, d, by_hand)?.entries;
+    let &(_, first, last) = entries.iter().find(|e| e.0 == alias).ok_or_else(unknown)?;
+    edit(&mut lines[first..=last])?;
+
+    let mut out = lines.join("\n") + "\n";
+    let after = parse(&out)
+        .map_err(|why| format!("edit produced an invalid manifest ({why}); {}", by_hand()))?;
+    let pairs = |m: Manifest| -> Deps {
+        let mut v: Deps = m.deps.into_iter().map(|x| (x.alias, x.source)).collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    };
+    let mut want = expect(pairs(before));
+    want.sort_by(|a, b| a.0.cmp(&b.0));
+    if pairs(after) != want {
+        return Err(format!(
+            "edit did not produce the expected manifest; {}",
+            by_hand()
+        ));
+    }
+    if crlf {
+        out = out.replace('\n', "\r\n");
+    }
+    Ok(out)
+}
+
+/// Changes the key of the `old` dependency to `new`. Everything else is kept.
+pub fn rename_dep(text: &str, old: &str, new: &str) -> Result<String, String> {
+    if !crate::manifest::valid_alias(new) {
+        return Err(format!("invalid alias {new:?}"));
+    }
+    let taken = parse(text).is_ok_and(|m| m.deps.iter().any(|x| x.alias == new));
+    if taken {
+        return Err(format!(
+            "a dependency named {new} is already in crbl-packer.yml"
+        ));
+    }
+    let by_hand = || format!("rename `{old}` in crbl-packer.yml by hand");
+    edit_entry(
+        text,
+        old,
+        &by_hand,
+        &|lines| {
+            let line = &mut lines[0];
+            let ind = indent_of(line).len();
+            // scan_deps checked that the entry starts with the plain key `old:`.
+            line.replace_range(ind..ind + old.len(), new);
+            Ok(())
+        },
+        &|deps| {
+            deps.into_iter()
+                .map(|(a, s)| (if a == old { new.to_owned() } else { a }, s))
+                .collect()
+        },
+    )
+}
+
+/// Changes the `path` of the `alias` dependency to `path`, keeping quotes and comments.
+pub fn set_dep_path(text: &str, alias: &str, path: &str) -> Result<String, String> {
+    let by_hand = || format!("change the path of `{alias}` in crbl-packer.yml by hand");
+    edit_entry(
+        text,
+        alias,
+        &by_hand,
+        &|lines| {
+            let i = lines
+                .iter()
+                .position(|l| l.trim_start().starts_with("path:"))
+                .ok_or_else(by_hand)?;
+            let line = &lines[i];
+            let start = line.find("path:").expect("found above") + "path:".len();
+            let rest = &line[start..];
+            let value_at = start + (rest.len() - rest.trim_start().len());
+            let value = &line[value_at..];
+            let (open, body_end) = match value.chars().next() {
+                Some(q @ ('"' | '\'')) => {
+                    let close = value[1..].find(q).ok_or_else(by_hand)? + 1;
+                    (1, close)
+                }
+                _ => {
+                    let end = value.find(" #").unwrap_or(value.trim_end().len());
+                    (0, end)
+                }
+            };
+            let mut l = line.clone();
+            l.replace_range(value_at + open..value_at + body_end, path);
+            lines[i] = l;
+            Ok(())
+        },
+        &|deps| {
+            deps.into_iter()
+                .map(|(a, s)| {
+                    if a == alias {
+                        (a, DepSource::Path(std::path::Path::new(".").join(path)))
+                    } else {
+                        (a, s)
+                    }
+                })
+                .collect()
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -469,5 +596,61 @@ mod tests {
     fn remove_refuses_flow_style() {
         let err = remove_dep("deps: {a: {path: ../a}}\n", "a").unwrap_err();
         assert!(err.contains("not a block mapping"), "{err}");
+    }
+
+    #[test]
+    fn rename_dep_changes_only_the_key() {
+        let old = "# top\ndeps:\n  common: # shared\n    path: ../common\n  github-ocsf:\n    url: https://h/x.crbl\n    sha256: aa\n";
+        let want = "# top\ndeps:\n  common: # shared\n    path: ../common\n  github_ocsf:\n    url: https://h/x.crbl\n    sha256: aa\n";
+        // sha256 is not checked by the text-level editor's parse; use a valid one.
+        let old = old.replace("aa", &h());
+        let want = want.replace("aa", &h());
+        assert_eq!(
+            rename_dep(&old, "github-ocsf", "github_ocsf").unwrap(),
+            want
+        );
+    }
+
+    #[test]
+    fn rename_dep_keeps_comment_on_key_line() {
+        let t = "deps:\n  a: # note\n    path: x\n";
+        assert_eq!(
+            rename_dep(t, "a", "b").unwrap(),
+            "deps:\n  b: # note\n    path: x\n"
+        );
+    }
+
+    #[test]
+    fn rename_dep_refuses_unknown_taken_and_invalid() {
+        let t = "deps:\n  a:\n    path: x\n  b:\n    path: y\n";
+        assert!(
+            rename_dep(t, "zz", "c")
+                .unwrap_err()
+                .contains("no dependency named zz")
+        );
+        assert!(rename_dep(t, "a", "b").unwrap_err().contains("already"));
+        assert!(
+            rename_dep(t, "a", "Bad")
+                .unwrap_err()
+                .contains("invalid alias")
+        );
+    }
+
+    #[test]
+    fn set_dep_path_changes_only_the_path() {
+        let t = "deps:\n  a: # note\n    path: ../old-pack # sibling\n  b:\n    path: ../other\n";
+        assert_eq!(
+            set_dep_path(t, "a", "../new_pack").unwrap(),
+            "deps:\n  a: # note\n    path: ../new_pack # sibling\n  b:\n    path: ../other\n"
+        );
+    }
+
+    #[test]
+    fn set_dep_path_handles_quoted_values() {
+        let t = "deps:\n  a:\n    path: \"../old\"\n";
+        assert_eq!(
+            set_dep_path(t, "a", "../new").unwrap(),
+            "deps:\n  a:\n    path: \"../new\"\n"
+        );
     }
 }

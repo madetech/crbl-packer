@@ -233,3 +233,19 @@ fn no_underscore_prompt_when_not_needed() {
     // `a-_b` would become `a__b`, which is not a valid name.
     assert_eq!(ask("a-_b", true, "y\n"), ("a-_b".into(), String::new()));
 }
+
+#[test]
+fn package_json_rename_keeps_layout_and_matching_display_name() {
+    use crbl_packer::workspace::renamed_package_json;
+    let t = "{\n  \"name\": \"acme-dns\",\n  \"version\": \"0.1.0\",\n  \"displayName\": \"acme-dns\"\n}\n";
+    assert_eq!(
+        renamed_package_json(t, "acme-dns", "acme_dns").unwrap(),
+        "{\n  \"name\": \"acme_dns\",\n  \"version\": \"0.1.0\",\n  \"displayName\": \"acme_dns\"\n}\n"
+    );
+    // A display name chosen by hand is kept.
+    let t = r#"{"name": "acme-dns", "displayName": "Acme DNS"}"#;
+    assert_eq!(
+        renamed_package_json(t, "acme-dns", "acme_dns").unwrap(),
+        r#"{"name": "acme_dns", "displayName": "Acme DNS"}"#
+    );
+}
