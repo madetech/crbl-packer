@@ -21,17 +21,29 @@ pub struct TagVersion {
 }
 
 /// Splits `alerts-v0.6.1` into series prefix `alerts-` and version `0.6.1`. The optional
-/// `v` belongs to the version, so `v1.0.0` has prefix `""`.
+/// `v` belongs to the version, so `v1.0.0` has prefix `""`. A version starts at the start
+/// of the tag or after `-`/`_`; the rightmost start without a `-<pre>` suffix wins, else
+/// the leftmost start.
 pub fn split_tag(tag: &str) -> Option<TagVersion> {
-    tag.char_indices().find_map(|(i, _)| {
-        let (nums, text, pre) = version_at(&tag[i..])?;
-        Some(TagVersion {
-            prefix: tag[..i].to_owned(),
-            nums,
-            pre,
-            text,
+    let starts = std::iter::once(0).chain(
+        tag.char_indices()
+            .filter(|(_, c)| matches!(c, '-' | '_'))
+            .map(|(i, _)| i + 1),
+    );
+    let candidates: Vec<TagVersion> = starts
+        .filter_map(|i| {
+            let (nums, text, pre) = version_at(&tag[i..])?;
+            Some(TagVersion {
+                prefix: tag[..i].to_owned(),
+                nums,
+                pre,
+                text,
+            })
         })
-    })
+        .collect();
+    let stable = candidates.iter().rposition(|c| c.pre.is_none());
+    let pick = stable.unwrap_or(0);
+    candidates.into_iter().nth(pick)
 }
 
 /// `v?<digits>(.<digits>)*(-<pre>)?` spanning all of `s`.
@@ -143,13 +155,13 @@ pub fn upgrade(
             continue;
         };
         for dep in &manifest.deps {
-            let DepSource::Url { url, .. } = &dep.source else {
-                continue;
-            };
             if alias.is_some_and(|a| a != dep.alias) {
                 continue;
             }
             found = true;
+            let DepSource::Url { url, .. } = &dep.source else {
+                continue;
+            };
             let label = format!("{}/{}", pack.name, dep.alias);
             let out = upgrade_dep(
                 ctx,
@@ -270,6 +282,38 @@ mod tests {
         assert_eq!(tv("1.2").nums, vec![1, 2]);
         assert_eq!(split_tag("latest"), None);
         assert_eq!(split_tag("t"), None);
+    }
+
+    #[test]
+    fn split_tag_digit_in_prefix() {
+        let cases: [(&str, &str, Vec<u64>, Option<&str>); 6] = [
+            ("pack2-v1.0.0", "pack2-", vec![1, 0, 0], None),
+            ("s3-v1.2.0", "s3-", vec![1, 2, 0], None),
+            ("ocsf-1.1-v0.2.0", "ocsf-1.1-", vec![0, 2, 0], None),
+            ("2024-release-v1.0.0", "2024-release-", vec![1, 0, 0], None),
+            ("alerts-v0.6.1-rc.1", "alerts-", vec![0, 6, 1], Some("rc.1")),
+            ("v1.0.0-rc.1", "", vec![1, 0, 0], Some("rc.1")),
+        ];
+        for (tag, prefix, nums, pre) in cases {
+            let t = tv(tag);
+            assert_eq!(
+                (t.prefix.as_str(), t.nums.clone(), t.pre.as_deref()),
+                (prefix, nums, pre),
+                "{tag}"
+            );
+        }
+    }
+
+    #[test]
+    fn newest_with_digit_in_prefix() {
+        let rels = vec![
+            rel("pack3-v9.0.0", false, false),
+            rel("pack2-v1.1.0", false, false),
+        ];
+        assert_eq!(
+            newest_in_series(&tv("pack2-v1.0.0"), &rels).unwrap().tag,
+            "pack2-v1.1.0"
+        );
     }
 
     #[test]

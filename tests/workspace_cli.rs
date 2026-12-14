@@ -799,3 +799,17 @@ fn upgrade_bad_manifest_reports_and_continues() {
         )
         .stderr(predicate::str::contains("error: a: "));
 }
+
+#[test]
+fn upgrade_alias_that_is_a_path_dep_is_not_an_error() {
+    let t = ws(&["a"]);
+    let cache = tempfile::tempdir().unwrap();
+    let stub = Stub::start();
+    let text = "deps:\n  other:\n    path: ../x\n";
+    set_manifest(t.path(), "a", text);
+    add_cmd(t.path(), &stub, cache.path(), &["upgrade", "other"])
+        .success()
+        .stdout("")
+        .stderr("");
+    assert_eq!(pack_manifest(t.path(), "a"), text);
+}
