@@ -49,6 +49,58 @@ fn parse(text: &str) -> Result<Manifest, String> {
     })
 }
 
+/// Facts about the `deps:` block mapping that starts at line `d`.
+struct Section {
+    indent: String,
+    /// Extra indent of the first nested line, if any entry has children.
+    child: Option<String>,
+    /// (key, first line, last non-blank line) for each entry.
+    entries: Vec<(String, usize, usize)>,
+}
+
+/// Scans the `deps:` section at `lines[d]`, refusing what cannot be edited at text level.
+fn scan_deps(lines: &[String], d: usize, by_hand: &dyn Fn() -> String) -> Result<Section, String> {
+    let rest = lines[d]["deps:".len()..].trim();
+    if !rest.is_empty() && !rest.starts_with('#') {
+        return Err(format!("`deps:` is not a block mapping; {}", by_hand()));
+    }
+    // The section runs to the next column-0 line that is not blank or a comment.
+    let end = (d + 1..lines.len())
+        .find(|&i| !is_blank_or_comment(&lines[i]) && indent_of(&lines[i]).is_empty())
+        .unwrap_or(lines.len());
+    let body: Vec<usize> = (d + 1..end)
+        .filter(|&i| !is_blank_or_comment(&lines[i]))
+        .collect();
+    let indent = body
+        .first()
+        .map_or("  ".to_owned(), |&i| indent_of(&lines[i]).to_owned());
+    if indent.contains('\t') {
+        return Err(format!("tabs in `deps:`; {}", by_hand()));
+    }
+    let mut entries: Vec<(String, usize, usize)> = Vec::new();
+    let mut child = None;
+    for &i in &body {
+        let ind = indent_of(&lines[i]);
+        if ind.len() > indent.len() {
+            if let Some(e) = entries.last_mut() {
+                e.2 = i;
+            }
+            child.get_or_insert_with(|| " ".repeat(ind.len() - indent.len()));
+            continue;
+        }
+        let key = (ind == indent)
+            .then(|| plain_key(&lines[i][ind.len()..]))
+            .flatten()
+            .ok_or_else(|| format!("cannot edit line `{}`; {}", lines[i], by_hand()))?;
+        entries.push((key.to_owned(), i, i));
+    }
+    Ok(Section {
+        indent,
+        child,
+        entries,
+    })
+}
+
 /// Adds or replaces `alias` as a `url` + `sha256` dependency in the manifest text
 /// `existing` (`None`: no manifest yet). Everything else in the text is kept.
 pub fn upsert_url_dep(
@@ -81,41 +133,11 @@ pub fn upsert_url_dep(
             Upsert::Added
         }
         Some(d) => {
-            let rest = lines[d]["deps:".len()..].trim();
-            if !rest.is_empty() && !rest.starts_with('#') {
-                return Err(format!("`deps:` is not a block mapping; {}", by_hand()));
-            }
-            // The section runs to the next column-0 line that is not blank or a comment.
-            let end = (d + 1..lines.len())
-                .find(|&i| !is_blank_or_comment(&lines[i]) && indent_of(&lines[i]).is_empty())
-                .unwrap_or(lines.len());
-            let body: Vec<usize> = (d + 1..end)
-                .filter(|&i| !is_blank_or_comment(&lines[i]))
-                .collect();
-            let indent = body
-                .first()
-                .map_or("  ".to_owned(), |&i| indent_of(&lines[i]).to_owned());
-            if indent.contains('\t') {
-                return Err(format!("tabs in `deps:`; {}", by_hand()));
-            }
-            // (key, first line, last non-blank line) for each entry.
-            let mut entries: Vec<(String, usize, usize)> = Vec::new();
-            let mut child = None;
-            for &i in &body {
-                let ind = indent_of(&lines[i]);
-                if ind.len() > indent.len() {
-                    if let Some(e) = entries.last_mut() {
-                        e.2 = i;
-                    }
-                    child.get_or_insert_with(|| " ".repeat(ind.len() - indent.len()));
-                    continue;
-                }
-                let key = (ind == indent)
-                    .then(|| plain_key(&lines[i][ind.len()..]))
-                    .flatten()
-                    .ok_or_else(|| format!("cannot edit line `{}`; {}", lines[i], by_hand()))?;
-                entries.push((key.to_owned(), i, i));
-            }
+            let Section {
+                indent,
+                child,
+                entries,
+            } = scan_deps(&lines, d, &by_hand)?;
             let child = child.unwrap_or_else(|| "  ".to_owned());
             let new = entry(alias, url, sha256, &indent, &child);
             match entries.iter().find(|e| e.0 == alias) {
@@ -181,38 +203,7 @@ pub fn remove_dep(text: &str, alias: &str) -> Result<String, String> {
         .iter()
         .position(|l| l.starts_with("deps:"))
         .ok_or_else(unknown)?;
-    let rest = lines[d]["deps:".len()..].trim();
-    if !rest.is_empty() && !rest.starts_with('#') {
-        return Err(format!("`deps:` is not a block mapping; {}", by_hand()));
-    }
-    let end = (d + 1..lines.len())
-        .find(|&i| !is_blank_or_comment(&lines[i]) && indent_of(&lines[i]).is_empty())
-        .unwrap_or(lines.len());
-    let body: Vec<usize> = (d + 1..end)
-        .filter(|&i| !is_blank_or_comment(&lines[i]))
-        .collect();
-    let indent = body
-        .first()
-        .map_or("  ".to_owned(), |&i| indent_of(&lines[i]).to_owned());
-    if indent.contains('\t') {
-        return Err(format!("tabs in `deps:`; {}", by_hand()));
-    }
-    // (key, first line, last non-blank line) for each entry.
-    let mut entries: Vec<(String, usize, usize)> = Vec::new();
-    for &i in &body {
-        let ind = indent_of(&lines[i]);
-        if ind.len() > indent.len() {
-            if let Some(e) = entries.last_mut() {
-                e.2 = i;
-            }
-            continue;
-        }
-        let key = (ind == indent)
-            .then(|| plain_key(&lines[i][ind.len()..]))
-            .flatten()
-            .ok_or_else(|| format!("cannot edit line `{}`; {}", lines[i], by_hand()))?;
-        entries.push((key.to_owned(), i, i));
-    }
+    let entries = scan_deps(&lines, d, &by_hand)?.entries;
     let &(_, first, last) = entries.iter().find(|e| e.0 == alias).ok_or_else(unknown)?;
     let only = entries.len() == 1;
     lines.drain(first..=last);
