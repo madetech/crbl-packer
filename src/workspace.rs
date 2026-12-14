@@ -82,6 +82,26 @@ pub fn find(start: &Path) -> Result<Workspace> {
     bail!("no crbl-packer workspace here (run crbl-packer init)")
 }
 
+/// Immediate subdirectories of `dir` holding a `package.json` (dot-dirs skipped), sorted by name.
+fn list_members(dir: &Path) -> Result<Vec<Member>> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
+        let path = entry?.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') || !path.join("package.json").is_file() {
+            continue;
+        }
+        out.push(Member {
+            name: name.to_string(),
+            dir: path.clone(),
+        });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
+}
+
 impl Workspace {
     pub fn packs_dir(&self) -> PathBuf {
         self.root.join(&self.packs_rel)
@@ -97,24 +117,7 @@ impl Workspace {
         if !dir.is_dir() {
             bail!("packs directory {}/ not found", self.packs_rel);
         }
-        let mut out = Vec::new();
-        for entry in
-            std::fs::read_dir(&dir).with_context(|| format!("reading {}", dir.display()))?
-        {
-            let path = entry?.path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if name.starts_with('.') || !path.join("package.json").is_file() {
-                continue;
-            }
-            out.push(Member {
-                name: name.to_string(),
-                dir: path.clone(),
-            });
-        }
-        out.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(out)
+        list_members(&dir)
     }
 
     /// Pick a pack: `explicit` name, else the member containing `cwd`, else (with
@@ -162,4 +165,99 @@ impl Workspace {
             ),
         }
     }
+}
+
+/// Adopt `root` as a workspace. Returns the lines to print; writes nothing on error.
+pub fn init(root: &Path, packs: Option<&str>) -> Result<Vec<String>> {
+    let manifest = root.join(MANIFEST);
+    if manifest.exists() {
+        let text = std::fs::read_to_string(&manifest)
+            .with_context(|| format!("reading {}", manifest.display()))?;
+        return match parse_root(&text).map_err(|e| anyhow!("{}: {e}", manifest.display()))? {
+            Some(packs) => Ok(vec![format!("already initialised (packs: {packs})")]),
+            None => bail!("./{MANIFEST} is a pack manifest, not a workspace root"),
+        };
+    }
+
+    let packs = match packs {
+        Some(p) => {
+            let p = p.trim_end_matches('/').to_string();
+            if !root.join(&p).is_dir() {
+                bail!("--packs {p}: no such directory");
+            }
+            p
+        }
+        None if root.join(DEFAULT_PACKS).is_dir() => DEFAULT_PACKS.to_string(),
+        None => {
+            let mut holders = Vec::new();
+            for entry in
+                std::fs::read_dir(root).with_context(|| format!("reading {}", root.display()))?
+            {
+                let path = entry?.path();
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if name.starts_with('.') || name == DIST || !path.is_dir() {
+                    continue;
+                }
+                if !list_members(&path)?.is_empty() {
+                    holders.push(name.to_string());
+                }
+            }
+            holders.sort();
+            match holders.as_slice() {
+                [] => DEFAULT_PACKS.to_string(),
+                [one] => one.clone(),
+                _ => bail!(
+                    "several directories hold packs ({}); pass --packs <dir>",
+                    holders.join(", ")
+                ),
+            }
+        }
+    };
+    let text = if packs == DEFAULT_PACKS {
+        "workspace: {}\n".to_string()
+    } else {
+        format!("workspace:\n  packs: {packs}\n")
+    };
+    // Validates the directory name (relative, no `..`) before anything is written.
+    parse_root(&text).map_err(|e| anyhow!("--packs {packs}: {e}"))?;
+
+    let gitignore = root.join(".gitignore");
+    let existing = match std::fs::read_to_string(&gitignore) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", gitignore.display())),
+    };
+    let ignored = existing
+        .lines()
+        .any(|l| matches!(l.trim(), "dist" | "dist/" | "/dist" | "/dist/"));
+
+    let packs_dir = root.join(&packs);
+    std::fs::create_dir_all(&packs_dir)
+        .with_context(|| format!("creating {}", packs_dir.display()))?;
+    let members = list_members(&packs_dir)?;
+    std::fs::write(&manifest, text).with_context(|| format!("writing {}", manifest.display()))?;
+    if !ignored {
+        let mut updated = existing;
+        if !updated.is_empty() && !updated.ends_with('\n') {
+            updated.push('\n');
+        }
+        updated.push_str("dist/\n");
+        std::fs::write(&gitignore, updated)
+            .with_context(|| format!("writing {}", gitignore.display()))?;
+    }
+
+    let n = members.len();
+    let mut line = format!(
+        "initialised workspace (packs: {packs}, {n} pack{}",
+        if n == 1 { "" } else { "s" }
+    );
+    if n > 0 {
+        let names: Vec<_> = members.iter().map(|m| m.name.as_str()).collect();
+        line.push_str(": ");
+        line.push_str(&names.join(", "));
+    }
+    line.push(')');
+    Ok(vec![line])
 }

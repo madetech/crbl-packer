@@ -42,6 +42,12 @@ enum Command {
         #[arg(long)]
         deny_warnings: bool,
     },
+    /// Adopt the current directory as a workspace root
+    Init {
+        /// Directory holding the packs (default: packs/, else the one directory that has packs)
+        #[arg(long)]
+        packs: Option<String>,
+    },
     /// Pin a GitHub release .crbl as a url + sha256 dependency in crbl-packer.yml
     Install {
         /// Alias to install the dependency under
@@ -77,6 +83,13 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             deny_warnings,
         } => (src, Some(out), out_dir, deny_warnings),
         Command::Check { src, deny_warnings } => (src, None, None, deny_warnings),
+        Command::Init { packs } => {
+            let root = std::env::current_dir().context("reading the current directory")?;
+            for line in crbl_packer::workspace::init(&root, packs.as_deref())? {
+                println!("{line}");
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
         Command::Install {
             alias,
             repo,
