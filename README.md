@@ -27,6 +27,118 @@ clears the download quarantine flag and signs the binary ad hoc so this Mac will
 sh crbl-packer-<tag>-aarch64-apple-darwin/macos-adhoc-sign.sh
 ```
 
+## Workspaces
+
+A repository of packs is a *workspace*. One `init` adopts it; then short commands work from
+anywhere inside it. Example: packs live in `src/`, and Terraform deploys the `.crbl` files from
+`dist/`.
+
+```
+repo/
+  crbl-packer.yml        workspace root, written by init
+  .gitignore             init adds dist/
+  src/                   the packs directory (default: packs/)
+    acme-firewall/       a pack: a directory with package.json
+      package.json
+      crbl-packer.yml    its deps, only if it has any
+    acme-edr/
+  dist/                  git-ignored, owned by crbl-packer
+    acme-firewall.crbl
+    acme-edr.crbl
+```
+
+```
+crbl-packer init
+crbl-packer new acme-dns
+crbl-packer add ocsf madetech/cribl-ocsf-mapping-github@v1.0.0 --pack acme-edr
+crbl-packer build
+```
+
+Terraform then points at `dist/<pack>.crbl` (for example `file("${path.module}/dist/acme-edr.crbl")`).
+
+The root `crbl-packer.yml` holds only the workspace key; `packs` is optional (default `packs`) and
+is the one thing you can configure. It is a relative path inside the root, no `..`:
+
+```yaml
+workspace:
+  packs: src
+```
+
+A pack's own `crbl-packer.yml` (see [Manifest](#manifest)) never has a `workspace:` key. Commands
+find the root by walking up to the nearest `crbl-packer.yml` with one; outside a workspace they fail
+with `error: no crbl-packer workspace here (run crbl-packer init)`. A pack is an immediate
+subdirectory of the packs directory with a `package.json`; dot-directories are skipped and other
+directories ignored. Packs are processed in name order.
+
+**`init [--packs <dir>]`** - run in the repository root. Writes `crbl-packer.yml`, appends `dist/` to
+`.gitignore` (created if missing, unless `dist` is already ignored), prints for example
+`initialised workspace (packs: src, 4 packs: acme-edr, acme-firewall, ...)`, and never touches a
+pack source. The packs directory is `--packs <dir>` (must exist), else `packs/` if it exists, else
+the one subdirectory that holds packs (dot-directories, `dist`, `node_modules` and `target` are not
+considered); with none it creates an empty `packs/`, with several it fails with
+`several directories hold packs (a, b); pass --packs <dir>`. If the workspace already exists it
+prints `already initialised (packs: <dir>)` and changes nothing; a `crbl-packer.yml` without
+`workspace:` is a pack manifest and is refused.
+
+**`new <name>`** - creates `<packs-dir>/<name>/` with a `package.json` (version `0.1.0`) and an empty
+`default/pipelines/route.yml`, and prints `created <packs-dir>/<name>`. The name follows the alias
+rules (see [Manifest](#manifest)); an existing directory is refused.
+
+**`build [--pack <name>] [--deny-warnings]`** and **`check [--pack <name>] [--deny-warnings]`** -
+without `--pack` they always cover the whole workspace, even when run inside a pack; `--pack`
+narrows to one. Diagnostics show files relative to the workspace root
+(`error[unknown-alias] src/acme-edr/default/pipelines/route.yml: ...`). `build` is all-or-nothing:
+every pack is built in memory first, and if any has an error (or a warning with `--deny-warnings`)
+it exits 1 and leaves `dist/` as it was. Otherwise it writes `dist/<name>.crbl` (mode 0644,
+atomically; `dist/` is created if missing) and prints `wrote dist/<name>.crbl` per pack. A
+whole-workspace build then removes any other `*.crbl` directly in `dist/` (a pack deleted or
+renamed); other files there are left alone, and `--pack` never removes anything. With no packs it
+prints `no packs in <packs-dir>/`. `check` writes nothing. A pack whose `package.json` `name`
+differs from its directory name is still built as `dist/<dir>.crbl` but raises the
+`pack-name-mismatch` warning, since Cribl identifies an imported pack by `name`.
+
+**`add <alias> <OWNER>/<REPO>[@<TAG>] [--pack <name>] [--asset <NAME>]`** - pins a GitHub release
+`.crbl` as a `url` + `sha256` dependency of a pack (same checks and output as the old `install`;
+see [CLI](#cli)). With `@<TAG>` that release; without it the repository's latest release (GitHub's
+`releases/latest`, so not drafts or pre-releases). A repository that publishes several packs under
+separate tag series (such as `madetech/cribl-ocsf-mapping-jamf-protect-alerts`) may have another
+pack's release as its latest, so give the tag for those. It prints
+`installed <alias>: <OWNER>/<REPO>@<TAG> <asset> sha256:<hex>`.
+
+**`remove <alias> [--pack <name>]`** - deletes the alias's entry from the pack's `crbl-packer.yml`
+by text edit (comments and other entries kept; a `deps:` it cannot edit safely is refused with
+what to do by hand). Removing the last entry leaves `deps: {}`. Prints
+`removed <alias> from <pack>`. It does not look for `@<alias>/...` references; the next `check`
+reports them as `unknown-alias`.
+
+**`upgrade [<alias>] [--pack <name>]`** - moves each `url` dependency to the newest release in its
+tag series, rewriting its URL and `sha256` as `add` does. With `--pack`, or inside a pack, only
+that pack; otherwise every pack. With `<alias>`, only that dependency (packs without it are
+skipped; it is an error if no pack in scope has it).
+
+- A tag series is the tag minus its version: a version starts at the start of the tag or right
+  after `-` or `_`, and the rightmost stable one wins, so `v1.0.0` is series `""`, `alerts-v0.6.1`
+  is `alerts-`, and `pack2-v1.0.0` is `pack2-`.
+- Only non-draft, non-pre-release releases are considered, and tags with a `-rc`/`-beta` style
+  suffix are never picked, even if mis-flagged. A dependency pinned to `-rc` moves to the final
+  release.
+- The new asset name is the old one with the old version text replaced by the new; if no such asset
+  exists, the release's only `.crbl`; otherwise it is an error naming the candidates.
+- Only the repository's first 100 releases are listed.
+- Output per dependency: `upgraded <pack>/<alias>: <old-tag> -> <new-tag>`,
+  `<pack>/<alias>: up to date (<tag>)`, or `note: <pack>/<alias> is not a GitHub release, skipped`.
+  `path` dependencies are skipped silently.
+- A failure prints `error: <pack>/<alias>: ...` to stderr, leaves that manifest alone, carries on
+  with the rest, and makes the exit code 1.
+
+`--pack` on `add` and `remove` defaults to the pack containing the current directory, else the
+workspace's only pack; with several it fails with
+`more than one pack; pass --pack <name> (one of: a, b, c)`. An unknown name fails with
+`no pack named <name> in <packs-dir>/ (one of: ...)`.
+
+The single-pack commands below (`build <SRC> -o <OUT>`, `check <SRC>`) still work and need no
+workspace.
+
 ## Manifest
 
 Put `crbl-packer.yml` at the root of the pack source:
@@ -54,7 +166,7 @@ download it, refuse bytes whose hash differs (`dep-checksum-mismatch`), and cach
 hash is wrong is fetched again. A remote `.crbl` is vendored like a local one. To build with no
 network at all, commit the `.crbl` to your repository and use `path:` instead.
 
-`crbl-packer install` writes these entries for you (see [CLI](#cli)).
+`crbl-packer add` writes these entries for you (see [Workspaces](#workspaces) and [CLI](#cli)).
 
 The file must be named `crbl-packer.yml`; a `crbl-packer.yaml` is a `manifest-invalid` error. A pack
 without a manifest has no dependencies, so any `@alias/...` reference or `@include` in it is an
@@ -112,10 +224,22 @@ schemas, and anything inside JS expressions, are not rewritten in v1.
 ## CLI
 
 ```
+crbl-packer init [--packs <DIR>]
+crbl-packer new <NAME>
+crbl-packer build [--pack <NAME>] [--deny-warnings]
+crbl-packer check [--pack <NAME>] [--deny-warnings]
+crbl-packer add <ALIAS> <OWNER>/<REPO>[@<TAG>] [--pack <NAME>] [--asset <NAME>]
+crbl-packer remove <ALIAS> [--pack <NAME>]
+crbl-packer upgrade [<ALIAS>] [--pack <NAME>]
 crbl-packer build <SRC> -o <OUT> [--out-dir <DIR>] [--deny-warnings]
 crbl-packer check <SRC> [--deny-warnings]
-crbl-packer install <ALIAS> <OWNER>/<REPO>@<TAG> [--asset <NAME>] [<SRC>]
 ```
+
+The first seven are the [workspace](#workspaces) commands. `build <SRC> -o <OUT>` and
+`check <SRC>` are the single-pack forms (`-o` is required with `<SRC>`). `install <ALIAS>
+<OWNER>/<REPO>@<TAG> [--asset <NAME>] [<SRC>]` remains as a hidden alias, absent from `--help`;
+it is `add` for the pack directory `<SRC>` (default `.`), with the tag required, and needs no
+workspace.
 
 - `build` writes `<OUT>` atomically and prints `wrote <OUT>`. `--out-dir` also writes the expanded
   pack tree into `<DIR>` (existing files there are left alone).
@@ -124,14 +248,14 @@ crbl-packer install <ALIAS> <OWNER>/<REPO>@<TAG> [--asset <NAME>] [<SRC>]
 - Dot-entries at any depth in a pack source (`.git/`, `.github/`, `.gitignore`, `.DS_Store`, ...)
   are ignored.
 - `check` validates and writes nothing.
-- `install` pins a `.crbl` from a GitHub release as a `url` + `sha256` dependency `<ALIAS>` in
-  `<SRC>/crbl-packer.yml` (`<SRC>` defaults to `.`), for example
-  `crbl-packer install jamf madetech/cribl-ocsf-mapping-jamf-protect-alerts@alerts-v0.6.1`.
-  The tag is required. It uses the release's only `.crbl` asset, or the one named by `--asset`.
+- `add` and `install` pin a `.crbl` from a GitHub release as a `url` + `sha256` dependency `<ALIAS>` in
+  `<SRC>/crbl-packer.yml` (`install`: `<SRC>` defaults to `.`; `add`: the selected pack), for example
+  `crbl-packer add jamf madetech/cribl-ocsf-mapping-jamf-protect-alerts@alerts-v0.6.1`.
+  `install` requires the tag; `add` defaults to the latest release. It uses the release's only `.crbl` asset, or the one named by `--asset`.
   The download is checked against every checksum the release publishes (the GitHub asset
   `digest`, a `<asset>.sha256` asset, a `SHA256SUMS` line) and refused on any mismatch; with none
   published it prints a note. The `.crbl` is checked, put in the cache, and the entry is added, or
-  replaces the alias's entry (this is how to upgrade). The manifest is edited as text, so comments
+  replaces the alias's entry (`upgrade` does this for a newer release). The manifest is edited as text, so comments
   and other entries are kept; a `deps:` it cannot edit safely (flow style, quoted keys) is refused
   with the entry to add by hand. `GITHUB_TOKEN`, if set, is sent to the GitHub API only (it raises
   the rate limit); `CRBL_PACKER_GITHUB_API` overrides the API base URL. Any failure prints
@@ -161,6 +285,7 @@ crbl-packer install <ALIAS> <OWNER>/<REPO>@<TAG> [--asset <NAME>] [<SRC>]
 | `yaml-invalid` | error | a YAML file failed to parse |
 | `unrewritten-name` | warning | a vendored name appears in a string that was not rewritten |
 | `unknown-dep-file` | warning | a dependency file of an unknown kind was not copied |
+| `pack-name-mismatch` | warning | a workspace pack's `package.json` `name` differs from its directory name |
 
 Diagnostics print as `error[code] file: message` or `warning[code] file: message`.
 
