@@ -34,11 +34,19 @@ pub struct Asset {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Release {
+    pub tag: String,
+    pub draft: bool,
+    pub prerelease: bool,
     pub assets: Vec<Asset>,
 }
 
 #[derive(Deserialize)]
 struct RawRelease {
+    tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
     assets: Vec<RawAsset>,
 }
 
@@ -50,18 +58,26 @@ struct RawAsset {
     digest: Option<String>,
 }
 
-pub fn parse_repo_ref(s: &str) -> Result<RepoRef, String> {
-    let bad = || format!("expected OWNER/REPO@TAG, got `{s}`");
-    let (path, tag) = s.split_once('@').ok_or_else(bad)?;
+/// `OWNER/REPO[@TAG]`.
+pub fn parse_repo_spec(s: &str) -> Result<(String, String, Option<String>), String> {
+    let bad = || format!("expected OWNER/REPO[@TAG], got `{s}`");
+    let (path, tag) = match s.split_once('@') {
+        Some((p, t)) => (p, Some(t)),
+        None => (s, None),
+    };
     let (owner, repo) = path.split_once('/').ok_or_else(bad)?;
-    if owner.is_empty() || repo.is_empty() || tag.is_empty() || repo.contains('/') {
+    if owner.is_empty() || repo.is_empty() || repo.contains('/') || tag == Some("") {
         return Err(bad());
     }
-    Ok(RepoRef {
-        owner: owner.into(),
-        repo: repo.into(),
-        tag: tag.into(),
-    })
+    Ok((owner.into(), repo.into(), tag.map(str::to_owned)))
+}
+
+pub fn parse_repo_ref(s: &str) -> Result<RepoRef, String> {
+    let bad = || format!("expected OWNER/REPO@TAG, got `{s}`");
+    match parse_repo_spec(s) {
+        Ok((owner, repo, Some(tag))) => Ok(RepoRef { owner, repo, tag }),
+        _ => Err(bad()),
+    }
 }
 
 /// Parses a GitHub "get a release" response body.
@@ -82,7 +98,31 @@ pub fn parse_release(body: &[u8]) -> Result<Release, String> {
             url: a.browser_download_url,
         })
         .collect();
-    Ok(Release { assets })
+    Ok(Release {
+        tag: raw.tag_name,
+        draft: raw.draft,
+        prerelease: raw.prerelease,
+        assets,
+    })
+}
+
+fn get_release(
+    agent: &ureq::Agent,
+    url: &str,
+    token: Option<&str>,
+    not_found: String,
+) -> Result<Release, String> {
+    let body =
+        fetch::download(agent, url, token, Some("application/vnd.github+json")).map_err(|e| {
+            if e.starts_with("HTTP 404 ") {
+                not_found
+            } else if e.starts_with("HTTP 403 ") || e.starts_with("HTTP 429 ") {
+                format!("{e}; set GITHUB_TOKEN to raise the GitHub API rate limit")
+            } else {
+                e
+            }
+        })?;
+    parse_release(&body)
 }
 
 /// GET `{api}/repos/{owner}/{repo}/releases/tags/{tag}`.
@@ -99,17 +139,23 @@ pub fn fetch_release(
         r.repo,
         r.tag
     );
-    let body =
-        fetch::download(agent, &url, token, Some("application/vnd.github+json")).map_err(|e| {
-            if e.starts_with("HTTP 404 ") {
-                format!("release {} not found in {}/{}", r.tag, r.owner, r.repo)
-            } else if e.starts_with("HTTP 403 ") || e.starts_with("HTTP 429 ") {
-                format!("{e}; set GITHUB_TOKEN to raise the GitHub API rate limit")
-            } else {
-                e
-            }
-        })?;
-    parse_release(&body)
+    let missing = format!("release {} not found in {}/{}", r.tag, r.owner, r.repo);
+    get_release(agent, &url, token, missing)
+}
+
+/// GET `{api}/repos/{owner}/{repo}/releases/latest`.
+pub fn fetch_latest_release(
+    agent: &ureq::Agent,
+    api: &str,
+    owner: &str,
+    repo: &str,
+    token: Option<&str>,
+) -> Result<Release, String> {
+    let url = format!(
+        "{}/repos/{owner}/{repo}/releases/latest",
+        api.trim_end_matches('/')
+    );
+    get_release(agent, &url, token, format!("no releases in {owner}/{repo}"))
 }
 
 /// `wanted` if given (exact name), else the only `.crbl` asset.
@@ -201,6 +247,9 @@ mod tests {
 
     fn release(names: &[&str]) -> Release {
         Release {
+            tag: "t".into(),
+            draft: false,
+            prerelease: false,
             assets: names.iter().map(|n| asset(n)).collect(),
         }
     }

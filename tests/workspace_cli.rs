@@ -1,7 +1,10 @@
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
+use common::{Stub, leaf_crbl};
 use predicates::prelude::*;
 
 fn pack(root: &Path, dir: &str) {
@@ -440,4 +443,168 @@ fn new_rejects_existing() {
         .code(1)
         .stderr(predicate::str::contains("already exists"));
     assert_eq!(before, snapshot(&t.path().join("src")));
+}
+
+// ---- add / remove ----
+
+/// A stub serving one release `tag` of o/r with a single leaf .crbl asset, at the
+/// route for `route_path`.
+fn release_stub(route_path: &str, tag: &str) -> Stub {
+    let stub = Stub::start();
+    stub.route("/dl/p.crbl", 200, leaf_crbl());
+    stub.route(
+        route_path,
+        200,
+        format!(
+            r#"{{"tag_name":"{tag}","assets":[{{"name":"p.crbl","browser_download_url":"{}","digest":null}}]}}"#,
+            stub.url("/dl/p.crbl")
+        ),
+    );
+    stub
+}
+
+fn add_cmd(cwd: &Path, stub: &Stub, cache: &Path, args: &[&str]) -> assert_cmd::assert::Assert {
+    Command::cargo_bin("crbl-packer")
+        .unwrap()
+        .current_dir(cwd)
+        .env("CRBL_PACKER_GITHUB_API", &stub.base)
+        .env("CRBL_PACKER_CACHE", cache)
+        .env_remove("GITHUB_TOKEN")
+        .args(args)
+        .assert()
+}
+
+#[test]
+fn add_with_tag_in_member() {
+    let t = ws(&["a", "b"]);
+    let cache = tempfile::tempdir().unwrap();
+    let stub = release_stub("/repos/o/r/releases/tags/v1.0.0", "v1.0.0");
+    add_cmd(
+        &t.path().join("src/a"),
+        &stub,
+        cache.path(),
+        &["add", "gh", "o/r@v1.0.0"],
+    )
+    .success()
+    .stdout(predicate::str::contains(
+        "installed gh: o/r@v1.0.0 p.crbl sha256:",
+    ));
+    let m = fs::read_to_string(t.path().join("src/a/crbl-packer.yml")).unwrap();
+    assert!(
+        m.contains("gh:") && m.contains("url: ") && m.contains("sha256: "),
+        "{m}"
+    );
+    assert!(!t.path().join("src/b/crbl-packer.yml").exists());
+}
+
+#[test]
+fn add_latest() {
+    let t = ws(&["a"]);
+    let cache = tempfile::tempdir().unwrap();
+    let stub = release_stub("/repos/o/r/releases/latest", "v2.0.0");
+    add_cmd(t.path(), &stub, cache.path(), &["add", "gh", "o/r"])
+        .success()
+        .stdout(predicate::str::contains(
+            "installed gh: o/r@v2.0.0 p.crbl sha256:",
+        ));
+}
+
+#[test]
+fn add_latest_none() {
+    let t = ws(&["a"]);
+    let cache = tempfile::tempdir().unwrap();
+    let stub = Stub::start();
+    add_cmd(t.path(), &stub, cache.path(), &["add", "gh", "o/r"])
+        .code(1)
+        .stderr(predicate::str::contains("no releases in o/r"));
+    assert!(!t.path().join("src/a/crbl-packer.yml").exists());
+}
+
+#[test]
+fn add_single_member_fallback() {
+    let t = ws(&["a"]);
+    let cache = tempfile::tempdir().unwrap();
+    let stub = release_stub("/repos/o/r/releases/tags/v1", "v1");
+    add_cmd(t.path(), &stub, cache.path(), &["add", "gh", "o/r@v1"]).success();
+    assert!(t.path().join("src/a/crbl-packer.yml").exists());
+}
+
+#[test]
+fn add_ambiguous_and_pack_flag() {
+    let t = ws(&["a", "b"]);
+    let cache = tempfile::tempdir().unwrap();
+    let stub = release_stub("/repos/o/r/releases/tags/v1", "v1");
+    add_cmd(t.path(), &stub, cache.path(), &["add", "gh", "o/r@v1"])
+        .code(1)
+        .stderr(
+            predicate::str::contains("more than one pack").and(predicate::str::contains("a, b")),
+        );
+    add_cmd(
+        t.path(),
+        &stub,
+        cache.path(),
+        &["add", "gh", "o/r@v1", "--pack", "b"],
+    )
+    .success();
+    assert!(t.path().join("src/b/crbl-packer.yml").exists());
+    assert!(!t.path().join("src/a/crbl-packer.yml").exists());
+}
+
+#[test]
+fn remove_entry() {
+    let t = ws(&["a"]);
+    fs::write(
+        t.path().join("src/a/crbl-packer.yml"),
+        "deps:\n  gh:\n    path: ../x\n  keep:\n    path: ../y\n",
+    )
+    .unwrap();
+    cli(&t.path().join("src/a"), &["remove", "gh"])
+        .success()
+        .stdout("removed gh from a\n");
+    assert_eq!(
+        fs::read_to_string(t.path().join("src/a/crbl-packer.yml")).unwrap(),
+        "deps:\n  keep:\n    path: ../y\n"
+    );
+}
+
+#[test]
+fn remove_unknown() {
+    let t = ws(&["a"]);
+    let text = "deps:\n  keep:\n    path: ../y\n";
+    fs::write(t.path().join("src/a/crbl-packer.yml"), text).unwrap();
+    cli(t.path(), &["remove", "gh"])
+        .code(1)
+        .stderr(predicate::str::contains("no dependency named gh"));
+    assert_eq!(
+        fs::read_to_string(t.path().join("src/a/crbl-packer.yml")).unwrap(),
+        text
+    );
+}
+
+#[test]
+fn remove_no_manifest() {
+    let t = ws(&["a"]);
+    cli(t.path(), &["remove", "gh"])
+        .code(1)
+        .stderr(predicate::str::contains("a has no crbl-packer.yml"));
+}
+
+#[test]
+fn install_hidden_but_working() {
+    let t = tempfile::tempdir().unwrap();
+    cli(t.path(), &["--help"])
+        .success()
+        .stdout(predicate::str::contains("install").not());
+    let src = t.path().join("p");
+    fs::create_dir_all(&src).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let stub = release_stub("/repos/o/r/releases/tags/t", "t");
+    add_cmd(
+        t.path(),
+        &stub,
+        cache.path(),
+        &["install", "gh", "o/r@t", src.to_str().unwrap()],
+    )
+    .success()
+    .stdout(predicate::str::contains("installed gh: o/r@t "));
 }

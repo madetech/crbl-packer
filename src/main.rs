@@ -5,8 +5,8 @@ use anyhow::Context;
 use clap::{Parser, Subcommand};
 use crbl_packer::build_pack;
 use crbl_packer::fetch::default_cache_dir;
-use crbl_packer::github::{API_ENV, DEFAULT_API, parse_repo_ref};
-use crbl_packer::install::InstallArgs;
+use crbl_packer::github::{API_ENV, DEFAULT_API, parse_repo_ref, parse_repo_spec};
+use crbl_packer::install::{AddArgs, InstallArgs};
 
 #[derive(Parser)]
 #[command(
@@ -60,7 +60,30 @@ enum Command {
         /// Pack name (also its directory name)
         name: String,
     },
+    /// Pin a GitHub release .crbl as a dependency of a workspace pack
+    Add {
+        /// Alias to add the dependency under
+        alias: String,
+        /// GitHub repository, optionally at a release tag (default: latest release)
+        #[arg(value_name = "OWNER/REPO[@TAG]")]
+        repo: String,
+        /// Workspace pack to edit (default: the pack containing the current directory)
+        #[arg(long)]
+        pack: Option<String>,
+        /// Release asset to use when the release has more than one .crbl
+        #[arg(long)]
+        asset: Option<String>,
+    },
+    /// Remove a dependency from a workspace pack
+    Remove {
+        /// Alias of the dependency to remove
+        alias: String,
+        /// Workspace pack to edit (default: the pack containing the current directory)
+        #[arg(long)]
+        pack: Option<String>,
+    },
     /// Pin a GitHub release .crbl as a url + sha256 dependency in crbl-packer.yml
+    #[command(hide = true)]
     Install {
         /// Alias to install the dependency under
         alias: String,
@@ -111,6 +134,17 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let cwd = std::env::current_dir().context("reading the current directory")?;
             let ws = crbl_packer::workspace::find(&cwd)?;
             println!("{}", crbl_packer::workspace::new_pack(&ws, &name)?);
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::Add {
+            alias,
+            repo,
+            pack,
+            asset,
+        } => return add(alias, &repo, pack.as_deref(), asset),
+        Command::Remove { alias, pack } => {
+            let (name, dir) = select_pack(pack.as_deref())?;
+            println!("{}", crbl_packer::install::remove(&dir, &name, &alias)?);
             return Ok(ExitCode::SUCCESS);
         }
         Command::Install {
@@ -174,6 +208,40 @@ fn workspace_run(pack: Option<&str>, deny: bool, is_build: bool) -> anyhow::Resu
         println!("no packs in {}/", ws.packs_rel);
     }
     for line in workspace::write_dist(&ws, &built, prune)? {
+        println!("{line}");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The workspace pack to edit: `--pack`, else the one containing the cwd, else the only one.
+fn select_pack(pack: Option<&str>) -> anyhow::Result<(String, PathBuf)> {
+    let cwd = std::env::current_dir().context("reading the current directory")?;
+    let ws = crbl_packer::workspace::find(&cwd)?;
+    let m = ws.select(pack, &cwd, true)?.context("no pack selected")?;
+    Ok((m.name, m.dir))
+}
+
+fn add(
+    alias: String,
+    repo: &str,
+    pack: Option<&str>,
+    asset: Option<String>,
+) -> anyhow::Result<ExitCode> {
+    let (owner, repo, tag) = parse_repo_spec(repo).map_err(anyhow::Error::msg)?;
+    let (_, src) = select_pack(pack)?;
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let args = AddArgs {
+        alias,
+        owner,
+        repo,
+        tag,
+        asset,
+        src,
+        api: env(API_ENV).unwrap_or_else(|| DEFAULT_API.to_owned()),
+        token: env("GITHUB_TOKEN"),
+        cache_dir: default_cache_dir(),
+    };
+    for line in crbl_packer::install::add(&args)? {
         println!("{line}");
     }
     Ok(ExitCode::SUCCESS)
