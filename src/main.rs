@@ -82,6 +82,15 @@ enum Command {
         #[arg(long)]
         pack: Option<String>,
     },
+    /// Move GitHub release dependencies to the newest release in their tag series
+    Upgrade {
+        /// Only upgrade the dependency with this alias
+        alias: Option<String>,
+        /// Only upgrade this workspace pack (default: the pack containing the current
+        /// directory, else every pack)
+        #[arg(long)]
+        pack: Option<String>,
+    },
     /// Pin a GitHub release .crbl as a url + sha256 dependency in crbl-packer.yml
     #[command(hide = true)]
     Install {
@@ -147,6 +156,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             println!("{}", crbl_packer::install::remove(&dir, &name, &alias)?);
             return Ok(ExitCode::SUCCESS);
         }
+        Command::Upgrade { alias, pack } => return upgrade(alias.as_deref(), pack.as_deref()),
         Command::Install {
             alias,
             repo,
@@ -245,6 +255,31 @@ fn add(
         println!("{line}");
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn upgrade(alias: Option<&str>, pack: Option<&str>) -> anyhow::Result<ExitCode> {
+    let cwd = std::env::current_dir().context("reading the current directory")?;
+    let ws = crbl_packer::workspace::find(&cwd)?;
+    let packs = match ws.select(pack, &cwd, false)? {
+        Some(m) => vec![m],
+        None => ws.members()?,
+    };
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let ctx = crbl_packer::install::PinCtx {
+        agent: crbl_packer::fetch::agent(),
+        cache_dir: default_cache_dir(),
+    };
+    let api = env(API_ENV).unwrap_or_else(|| DEFAULT_API.to_owned());
+    let (lines, failed) =
+        crbl_packer::upgrade::upgrade(&ctx, &api, env("GITHUB_TOKEN").as_deref(), &packs, alias);
+    for line in lines {
+        if line.starts_with("error:") {
+            eprintln!("{line}");
+        } else {
+            println!("{line}");
+        }
+    }
+    Ok(ExitCode::from(u8::from(failed)))
 }
 
 fn install(

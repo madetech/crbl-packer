@@ -84,6 +84,10 @@ pub fn parse_repo_ref(s: &str) -> Result<RepoRef, String> {
 pub fn parse_release(body: &[u8]) -> Result<Release, String> {
     let raw: RawRelease =
         serde_json::from_slice(body).map_err(|e| format!("unexpected GitHub response: {e}"))?;
+    Ok(release_from_raw(raw))
+}
+
+fn release_from_raw(raw: RawRelease) -> Release {
     let assets = raw
         .assets
         .into_iter()
@@ -98,11 +102,28 @@ pub fn parse_release(body: &[u8]) -> Result<Release, String> {
             url: a.browser_download_url,
         })
         .collect();
-    Ok(Release {
+    Release {
         tag: raw.tag_name,
         draft: raw.draft,
         prerelease: raw.prerelease,
         assets,
+    }
+}
+
+fn release_get(
+    agent: &ureq::Agent,
+    url: &str,
+    token: Option<&str>,
+    not_found: String,
+) -> Result<Vec<u8>, String> {
+    fetch::download(agent, url, token, Some("application/vnd.github+json")).map_err(|e| {
+        if e.starts_with("HTTP 404 ") {
+            not_found
+        } else if e.starts_with("HTTP 403 ") || e.starts_with("HTTP 429 ") {
+            format!("{e}; set GITHUB_TOKEN to raise the GitHub API rate limit")
+        } else {
+            e
+        }
     })
 }
 
@@ -112,17 +133,7 @@ fn get_release(
     token: Option<&str>,
     not_found: String,
 ) -> Result<Release, String> {
-    let body =
-        fetch::download(agent, url, token, Some("application/vnd.github+json")).map_err(|e| {
-            if e.starts_with("HTTP 404 ") {
-                not_found
-            } else if e.starts_with("HTTP 403 ") || e.starts_with("HTTP 429 ") {
-                format!("{e}; set GITHUB_TOKEN to raise the GitHub API rate limit")
-            } else {
-                e
-            }
-        })?;
-    parse_release(&body)
+    parse_release(&release_get(agent, url, token, not_found)?)
 }
 
 /// GET `{api}/repos/{owner}/{repo}/releases/tags/{tag}`.
@@ -156,6 +167,29 @@ pub fn fetch_latest_release(
         api.trim_end_matches('/')
     );
     get_release(agent, &url, token, format!("no releases in {owner}/{repo}"))
+}
+
+/// Parses a GitHub "list releases" response body.
+pub fn parse_release_list(body: &[u8]) -> Result<Vec<Release>, String> {
+    let raw: Vec<RawRelease> =
+        serde_json::from_slice(body).map_err(|e| format!("unexpected GitHub response: {e}"))?;
+    Ok(raw.into_iter().map(release_from_raw).collect())
+}
+
+/// GET `{api}/repos/{owner}/{repo}/releases?per_page=100` (the first 100 releases).
+pub fn list_releases(
+    agent: &ureq::Agent,
+    api: &str,
+    owner: &str,
+    repo: &str,
+    token: Option<&str>,
+) -> Result<Vec<Release>, String> {
+    let url = format!(
+        "{}/repos/{owner}/{repo}/releases?per_page=100",
+        api.trim_end_matches('/')
+    );
+    let body = release_get(agent, &url, token, format!("no releases in {owner}/{repo}"))?;
+    parse_release_list(&body)
 }
 
 /// `wanted` if given (exact name), else the only `.crbl` asset.
@@ -256,6 +290,18 @@ mod tests {
 
     fn hex() -> String {
         "ab".repeat(32)
+    }
+
+    #[test]
+    fn release_list_parses() {
+        let body = br#"[{"tag_name":"v2","draft":true,"assets":[]},
+            {"tag_name":"v1","prerelease":true,"assets":[{"name":"a.crbl","browser_download_url":"https://x/a.crbl"}]}]"#;
+        let rels = parse_release_list(body).unwrap();
+        assert_eq!(rels.len(), 2);
+        assert!(rels[0].draft && !rels[0].prerelease);
+        assert!(rels[1].prerelease);
+        assert_eq!(rels[1].assets[0].name, "a.crbl");
+        assert!(parse_release_list(b"{}").is_err());
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub mod manifest;
 pub mod manifest_edit;
 pub mod resolve;
 pub mod tree;
+pub mod upgrade;
 pub mod vendor;
 pub mod workspace;
 pub mod yaml;

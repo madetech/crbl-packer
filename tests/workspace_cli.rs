@@ -608,3 +608,194 @@ fn install_hidden_but_working() {
     .success()
     .stdout(predicate::str::contains("installed gh: o/r@t "));
 }
+
+// ---- upgrade ----
+
+fn pin_manifest(stub: &Stub, repo: &str, tag: &str, asset: &str) -> String {
+    common::url_manifest(
+        "gh",
+        &stub.url(&format!("/{repo}/releases/download/{tag}/{asset}")),
+        &common::sha(b"old"),
+    )
+}
+
+/// Serves `/repos/<repo>/releases` listing `tags`; each release has asset `p-<ver>.crbl`
+/// (ver = tag minus a leading `v`) pointing at the leaf .crbl.
+fn list_route(stub: &Stub, repo: &str, tags: &[&str]) {
+    stub.route("/dl/p.crbl", 200, leaf_crbl());
+    let items: Vec<String> = tags
+        .iter()
+        .map(|t| {
+            format!(
+                r#"{{"tag_name":"{t}","assets":[{{"name":"p-{}.crbl","browser_download_url":"{}","digest":null}}]}}"#,
+                t.trim_start_matches('v'),
+                stub.url("/dl/p.crbl")
+            )
+        })
+        .collect();
+    stub.route(
+        &format!("/repos/{repo}/releases?per_page=100"),
+        200,
+        format!("[{}]", items.join(",")),
+    );
+}
+
+fn set_manifest(root: &Path, pack: &str, text: &str) {
+    fs::write(root.join("src").join(pack).join("crbl-packer.yml"), text).unwrap();
+}
+
+fn pack_manifest(root: &Path, pack: &str) -> String {
+    fs::read_to_string(root.join("src").join(pack).join("crbl-packer.yml")).unwrap()
+}
+
+#[test]
+fn upgrade_moves_to_newer() {
+    let t = ws(&["a"]);
+    let cache = tempfile::tempdir().unwrap();
+    let stub = Stub::start();
+    list_route(&stub, "o/r", &["v1.0.0", "v1.1.0"]);
+    set_manifest(
+        t.path(),
+        "a",
+        &pin_manifest(&stub, "o/r", "v1.0.0", "p-1.0.0.crbl"),
+    );
+    add_cmd(t.path(), &stub, cache.path(), &["upgrade"])
+        .success()
+        .stdout(
+            predicate::str::ends_with("upgraded a/gh: v1.0.0 -> v1.1.0\n")
+                .and(predicate::str::contains("installed").not()),
+        );
+    let m = pack_manifest(t.path(), "a");
+    assert!(m.contains(&stub.url("/dl/p.crbl")), "{m}");
+    assert!(!m.contains(&common::sha(b"old")), "{m}");
+    assert!(m.contains(&common::sha(&leaf_crbl())), "{m}");
+}
+
+#[test]
+fn upgrade_up_to_date() {
+    let t = ws(&["a"]);
+    let cache = tempfile::tempdir().unwrap();
+    let stub = Stub::start();
+    list_route(&stub, "o/r", &["v1.0.0"]);
+    let text = pin_manifest(&stub, "o/r", "v1.0.0", "p-1.0.0.crbl");
+    set_manifest(t.path(), "a", &text);
+    add_cmd(t.path(), &stub, cache.path(), &["upgrade"])
+        .success()
+        .stdout("a/gh: up to date (v1.0.0)\n");
+    assert_eq!(pack_manifest(t.path(), "a"), text);
+}
+
+#[test]
+fn upgrade_skips_non_github_url() {
+    let t = ws(&["a"]);
+    let cache = tempfile::tempdir().unwrap();
+    let stub = Stub::start();
+    let text = common::url_manifest("gh", &stub.url("/some/where/p.crbl"), &common::sha(b"old"));
+    set_manifest(t.path(), "a", &text);
+    add_cmd(t.path(), &stub, cache.path(), &["upgrade"])
+        .success()
+        .stdout("note: a/gh is not a GitHub release, skipped\n");
+    assert_eq!(pack_manifest(t.path(), "a"), text);
+}
+
+#[test]
+fn upgrade_unversioned_tag() {
+    let t = ws(&["a"]);
+    let cache = tempfile::tempdir().unwrap();
+    let stub = Stub::start();
+    let text = pin_manifest(&stub, "o/r", "latest", "p.crbl");
+    set_manifest(t.path(), "a", &text);
+    add_cmd(t.path(), &stub, cache.path(), &["upgrade"])
+        .success()
+        .stdout("note: a/gh: tag latest has no version, skipped\n");
+    assert_eq!(pack_manifest(t.path(), "a"), text);
+}
+
+#[test]
+fn upgrade_alias_across_packs() {
+    let t = ws(&["a", "b"]);
+    let cache = tempfile::tempdir().unwrap();
+    let stub = Stub::start();
+    list_route(&stub, "o/r", &["v1.0.0", "v1.1.0"]);
+    set_manifest(
+        t.path(),
+        "a",
+        &pin_manifest(&stub, "o/r", "v1.0.0", "p-1.0.0.crbl"),
+    );
+    let other = "deps:\n  other:\n    path: ../x\n";
+    set_manifest(t.path(), "b", other);
+    add_cmd(t.path(), &stub, cache.path(), &["upgrade", "gh"])
+        .success()
+        .stdout(
+            predicate::str::ends_with("upgraded a/gh: v1.0.0 -> v1.1.0\n")
+                .and(predicate::str::contains("installed").not()),
+        );
+    assert_eq!(pack_manifest(t.path(), "b"), other);
+    add_cmd(t.path(), &stub, cache.path(), &["upgrade", "zz"])
+        .code(1)
+        .stderr(predicate::str::contains(
+            "error: no pack has a dependency named zz",
+        ));
+}
+
+#[test]
+fn upgrade_one_failure_continues() {
+    let t = ws(&["a", "b"]);
+    let cache = tempfile::tempdir().unwrap();
+    let stub = Stub::start();
+    stub.route("/repos/o/bad/releases?per_page=100", 500, "boom");
+    list_route(&stub, "o/r", &["v1.0.0", "v1.1.0"]);
+    let a = pin_manifest(&stub, "o/bad", "v1.0.0", "p-1.0.0.crbl");
+    set_manifest(t.path(), "a", &a);
+    set_manifest(
+        t.path(),
+        "b",
+        &pin_manifest(&stub, "o/r", "v1.0.0", "p-1.0.0.crbl"),
+    );
+    add_cmd(t.path(), &stub, cache.path(), &["upgrade"])
+        .code(1)
+        .stdout(
+            predicate::str::ends_with("upgraded b/gh: v1.0.0 -> v1.1.0\n")
+                .and(predicate::str::contains("installed").not()),
+        )
+        .stderr(predicate::str::contains("error: a/gh: "));
+    assert_eq!(pack_manifest(t.path(), "a"), a);
+    assert!(!pack_manifest(t.path(), "b").contains(&common::sha(b"old")));
+}
+
+#[test]
+fn upgrade_scopes_to_member_cwd_and_pack_flag() {
+    let t = ws(&["a", "b"]);
+    let cache = tempfile::tempdir().unwrap();
+    let stub = Stub::start();
+    list_route(&stub, "o/r", &["v1.0.0", "v1.1.0"]);
+    let old = pin_manifest(&stub, "o/r", "v1.0.0", "p-1.0.0.crbl");
+    set_manifest(t.path(), "a", &old);
+    set_manifest(t.path(), "b", &old);
+    add_cmd(&t.path().join("src/a"), &stub, cache.path(), &["upgrade"]).success();
+    assert_eq!(pack_manifest(t.path(), "b"), old);
+    assert_ne!(pack_manifest(t.path(), "a"), old);
+    add_cmd(t.path(), &stub, cache.path(), &["upgrade", "--pack", "b"]).success();
+    assert_ne!(pack_manifest(t.path(), "b"), old);
+}
+
+#[test]
+fn upgrade_bad_manifest_reports_and_continues() {
+    let t = ws(&["a", "b"]);
+    let cache = tempfile::tempdir().unwrap();
+    let stub = Stub::start();
+    list_route(&stub, "o/r", &["v1.0.0", "v1.1.0"]);
+    set_manifest(t.path(), "a", "deps: [\n");
+    set_manifest(
+        t.path(),
+        "b",
+        &pin_manifest(&stub, "o/r", "v1.0.0", "p-1.0.0.crbl"),
+    );
+    add_cmd(t.path(), &stub, cache.path(), &["upgrade"])
+        .code(1)
+        .stdout(
+            predicate::str::ends_with("upgraded b/gh: v1.0.0 -> v1.1.0\n")
+                .and(predicate::str::contains("installed").not()),
+        )
+        .stderr(predicate::str::contains("error: a: "));
+}
