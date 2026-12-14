@@ -314,6 +314,64 @@ fn build_prunes_stale_crbl_only() {
 }
 
 #[test]
+fn build_keeps_output_whose_name_differs_only_in_case() {
+    let t = ws(&["a"]);
+    let dist = t.path().join("dist");
+    fs::create_dir(&dist).unwrap();
+    fs::write(dist.join("A.crbl"), "old").unwrap();
+    cli(t.path(), &["build"])
+        .success()
+        .stdout("wrote dist/a.crbl\n");
+    let single = t.path().join("single.crbl");
+    cli(
+        t.path(),
+        &["build", "src/a", "-o", single.to_str().unwrap()],
+    )
+    .success();
+    // Case-insensitive FS: one file, either spelling. Case-sensitive FS: `A.crbl` is a
+    // different file and is pruned.
+    let names = names_in(&dist);
+    let found: Vec<&String> = names
+        .iter()
+        .filter(|n| n.eq_ignore_ascii_case("a.crbl"))
+        .collect();
+    assert_eq!(found.len(), 1, "{names:?}");
+    assert_eq!(
+        fs::read(dist.join(found[0])).unwrap(),
+        fs::read(single).unwrap()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn build_refuses_symlinked_dist() {
+    let t = ws(&["a"]);
+    let elsewhere = tempfile::tempdir().unwrap();
+    fs::write(elsewhere.path().join("other.crbl"), "x").unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), t.path().join("dist")).unwrap();
+    for args in [&["build"][..], &["build", "--pack", "a"][..]] {
+        cli(t.path(), args).code(1).stdout("").stderr(
+            "error: dist/ is a symlink; crbl-packer owns dist/ and will not write through it\n",
+        );
+    }
+    assert_eq!(names_in(elsewhere.path()), ["other.crbl"]);
+}
+
+#[test]
+fn build_directory_at_target_writes_nothing() {
+    let t = ws(&["a", "b"]);
+    let dist = t.path().join("dist");
+    fs::create_dir_all(dist.join("b.crbl")).unwrap();
+    fs::write(dist.join("gone.crbl"), "x").unwrap();
+    cli(t.path(), &["build"])
+        .code(1)
+        .stdout("")
+        .stderr("error: dist/b.crbl exists but is not a regular file; remove it and build again\n");
+    assert_eq!(names_in(&dist), ["b.crbl", "gone.crbl"]);
+    assert!(names_in(&dist.join("b.crbl")).is_empty());
+}
+
+#[test]
 fn build_pack_flag_no_prune() {
     let t = ws(&["a"]);
     let dist = t.path().join("dist");

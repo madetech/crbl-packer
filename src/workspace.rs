@@ -343,8 +343,21 @@ fn package_name(dir: &Path) -> Option<String> {
 
 /// Writes every pack to `dist/<name>.crbl`: all temp files first, renames only once every
 /// write has succeeded. With `prune`, other `*.crbl` regular files directly in `dist/` go.
+/// Refuses a symlinked `dist/` and a target that exists but is not a regular file.
 pub fn write_dist(ws: &Workspace, built: &[Built], prune: bool) -> Result<Vec<String>> {
     let dist = ws.dist_dir();
+    if std::fs::symlink_metadata(&dist).is_ok_and(|m| m.file_type().is_symlink()) {
+        bail!("{DIST}/ is a symlink; crbl-packer owns {DIST}/ and will not write through it");
+    }
+    for b in built {
+        let file = format!("{}.crbl", b.member.name);
+        match std::fs::symlink_metadata(dist.join(&file)) {
+            Ok(m) if !m.file_type().is_file() => {
+                bail!("{DIST}/{file} exists but is not a regular file; remove it and build again")
+            }
+            _ => {}
+        }
+    }
     std::fs::create_dir_all(&dist).with_context(|| format!("creating {DIST}/"))?;
     let mut staged = Vec::new();
     for b in built {
@@ -368,28 +381,52 @@ pub fn write_dist(ws: &Workspace, built: &[Built], prune: bool) -> Result<Vec<St
         staged.push((b.member.name.as_str(), tmp));
     }
     let mut lines = Vec::new();
+    let mut written = Vec::new();
     for (name, tmp) in staged {
         let file = format!("{name}.crbl");
-        tmp.persist(dist.join(&file))
+        let f = tmp
+            .persist(dist.join(&file))
             .map_err(|e| e.error)
             .with_context(|| format!("writing {DIST}/{file}"))?;
+        written.push(file_id(&f.metadata()?));
         lines.push(format!("wrote {DIST}/{file}"));
     }
     if prune {
-        let keep: std::collections::HashSet<String> = built
+        let keep: Vec<String> = built
             .iter()
             .map(|b| format!("{}.crbl", b.member.name))
             .collect();
         for entry in std::fs::read_dir(&dist).with_context(|| format!("reading {DIST}/"))? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.ends_with(".crbl") && entry.file_type()?.is_file() && !keep.contains(&name) {
+            if !name.ends_with(".crbl") || !entry.file_type()?.is_file() || keep.contains(&name) {
+                continue;
+            }
+            // On a case-insensitive filesystem `A.crbl` may be the `a.crbl` just written.
+            let id = file_id(&entry.metadata()?);
+            let same = match id {
+                Some(_) => written.contains(&id),
+                None => keep.iter().any(|k| k.eq_ignore_ascii_case(&name)),
+            };
+            if !same {
                 std::fs::remove_file(entry.path())
                     .with_context(|| format!("removing {DIST}/{name}"))?;
             }
         }
     }
     Ok(lines)
+}
+
+/// (device, inode) where the platform has them.
+#[cfg(unix)]
+fn file_id(m: &std::fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    Some((m.dev(), m.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_id(_: &std::fs::Metadata) -> Option<(u64, u64)> {
+    None
 }
 
 /// Files of an empty pack, as (path relative to the pack, contents).
