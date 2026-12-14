@@ -1,7 +1,7 @@
 # Workspaces: `init`, `new`, `add`, `remove`, `upgrade`, and argument-less `build`/`check` — design
 
 Date: 2026-12-14
-Status: draft
+Status: approved 2026-12-14
 
 ## Intent
 
