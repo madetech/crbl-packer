@@ -63,8 +63,8 @@ fn load_remote(
     diags: &mut Diagnostics,
 ) -> Option<PackTree> {
     let agent = ctx.agent.get_or_init(fetch::agent);
-    let path = match fetch::fetch_cached(agent, url, sha256, ctx.opts.cache_dir.as_deref()) {
-        Ok(p) => p,
+    let bytes = match fetch::fetch_cached(agent, url, sha256, ctx.opts.cache_dir.as_deref()) {
+        Ok(b) => b,
         Err(FetchError::Failed(reason)) => {
             diags.push(Diag::new(
                 Code::DepFetchFailed,
@@ -82,7 +82,7 @@ fn load_remote(
             return None;
         }
     };
-    match PackTree::from_crbl(&path) {
+    match PackTree::from_crbl_bytes(&bytes, Path::new(url)) {
         Ok(t) => Some(t),
         Err(e) => {
             diags.push(Diag::new(

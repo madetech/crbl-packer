@@ -93,14 +93,15 @@ pub enum FetchError {
     Mismatch { expected: String, actual: String },
 }
 
-/// Path of a cached file whose bytes hash to `sha256`, downloading `url` if needed.
-/// A cached file with the wrong hash is deleted and fetched again.
+/// Bytes that hash to `sha256`, from the cache or else downloaded from `url` and cached.
+/// A cached file with the wrong hash is deleted and fetched again. The bytes returned are
+/// the ones that were verified, so the file is never re-read after its check.
 pub fn fetch_cached(
     agent: &ureq::Agent,
     url: &str,
     sha256: &str,
     cache_dir: Option<&Path>,
-) -> Result<PathBuf, FetchError> {
+) -> Result<Vec<u8>, FetchError> {
     let Some(cache_dir) = cache_dir else {
         return Err(FetchError::Failed(format!(
             "no cache directory; set {CACHE_ENV}"
@@ -109,7 +110,7 @@ pub fn fetch_cached(
     let cached = cache_path(cache_dir, sha256);
     if let Ok(bytes) = std::fs::read(&cached) {
         if sha256_hex(&bytes) == sha256 {
-            return Ok(cached);
+            return Ok(bytes);
         }
         let _ = std::fs::remove_file(&cached);
     }
@@ -122,7 +123,8 @@ pub fn fetch_cached(
         });
     }
     store(cache_dir, sha256, &bytes)
-        .map_err(|e| FetchError::Failed(format!("cache {}: {e}", cache_dir.display())))
+        .map_err(|e| FetchError::Failed(format!("cache {}: {e}", cache_dir.display())))?;
+    Ok(bytes)
 }
 
 #[cfg(test)]

@@ -210,3 +210,42 @@ fn unusable_cache_dir_is_fetch_failed() {
         r.diags.items
     );
 }
+
+#[test]
+fn hashes_bytes_as_served_even_with_gzip_content_encoding() {
+    // A host that serves the .crbl with Content-Encoding: gzip must not have it
+    // decompressed before hashing: the pin is the hash of the file as published.
+    let t = tempfile::tempdir().unwrap();
+    let bytes = leaf_crbl();
+    let stub = Stub::start();
+    stub.route_with(
+        "/leaf.crbl",
+        200,
+        bytes.clone(),
+        &[("Content-Encoding", "gzip")],
+    );
+    let src = t.path().join("p");
+    parent(
+        &src,
+        &url_manifest("leaf", &stub.url("/leaf.crbl"), &sha(&bytes)),
+    );
+    ok(&build(&src, &t.path().join("cache")));
+}
+
+#[test]
+fn fetch_cached_returns_the_verified_bytes() {
+    let t = tempfile::tempdir().unwrap();
+    let bytes = leaf_crbl();
+    let h = sha(&bytes);
+    let stub = Stub::start();
+    stub.route("/leaf.crbl", 200, bytes.clone());
+    let agent = crbl_packer::fetch::agent();
+    let cache = t.path().join("cache");
+    for _ in 0..2 {
+        // first: downloaded; second: cache hit
+        let got =
+            crbl_packer::fetch::fetch_cached(&agent, &stub.url("/leaf.crbl"), &h, Some(&cache))
+                .unwrap();
+        assert_eq!(got, bytes);
+    }
+}

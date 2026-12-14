@@ -71,9 +71,7 @@ pub fn install(args: &InstallArgs) -> anyhow::Result<Vec<String>> {
         ));
     }
 
-    let mut tmp = tempfile::NamedTempFile::new().context("creating a temp file")?;
-    tmp.write_all(&bytes).context("writing a temp file")?;
-    PackTree::from_crbl(tmp.path())
+    PackTree::from_crbl_bytes(&bytes, std::path::Path::new(&asset.name))
         .map_err(|e| anyhow::anyhow!("{} is not a valid .crbl: {e}", asset.name))?;
     if let Some(dir) = &args.cache_dir {
         fetch::store(dir, &sha, &bytes)
@@ -84,6 +82,16 @@ pub fn install(args: &InstallArgs) -> anyhow::Result<Vec<String>> {
         upsert_url_dep(existing.as_deref(), alias, &asset.url, &sha).map_err(anyhow::Error::msg)?;
     let mut out = tempfile::NamedTempFile::new_in(&args.src)
         .with_context(|| format!("writing {}", manifest.display()))?;
+    // Keep the existing file's permissions; a new manifest is 0644 (temp files are 0600).
+    let perms = match std::fs::metadata(&manifest) {
+        Ok(m) => Some(m.permissions()),
+        Err(_) => new_file_permissions(),
+    };
+    if let Some(p) = perms {
+        out.as_file()
+            .set_permissions(p)
+            .with_context(|| format!("writing {}", manifest.display()))?;
+    }
     out.write_all(text.as_bytes())
         .and_then(|_| out.as_file().sync_all())
         .with_context(|| format!("writing {}", manifest.display()))?;
@@ -98,4 +106,15 @@ pub fn install(args: &InstallArgs) -> anyhow::Result<Vec<String>> {
         args.repo, asset.name
     ));
     Ok(lines)
+}
+
+#[cfg(unix)]
+fn new_file_permissions() -> Option<std::fs::Permissions> {
+    use std::os::unix::fs::PermissionsExt;
+    Some(std::fs::Permissions::from_mode(0o644))
+}
+
+#[cfg(not(unix))]
+fn new_file_permissions() -> Option<std::fs::Permissions> {
+    None
 }

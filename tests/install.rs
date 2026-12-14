@@ -340,3 +340,35 @@ fn every_failure_leaves_manifest_untouched() {
     e.cmd(&["--asset", "nope.crbl"]).assert().code(1); // no such asset
     assert_eq!(std::fs::read_to_string(e.manifest()).unwrap(), old);
 }
+
+#[cfg(unix)]
+#[test]
+fn install_keeps_manifest_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = Env::new();
+    std::fs::write(e.manifest(), "deps:\n  other:\n    path: ../o\n").unwrap();
+    std::fs::set_permissions(e.manifest(), std::fs::Permissions::from_mode(0o644)).unwrap();
+    e.release(&[("a.crbl", e.crbl.clone(), None)]);
+    e.cmd(&[]).assert().success();
+    let mode = std::fs::metadata(e.manifest())
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o644);
+}
+
+#[cfg(unix)]
+#[test]
+fn new_manifest_is_0644() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = Env::new();
+    e.release(&[("a.crbl", e.crbl.clone(), None)]);
+    e.cmd(&[]).assert().success();
+    let mode = std::fs::metadata(e.manifest())
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o644);
+}

@@ -54,12 +54,17 @@ impl PackTree {
     /// archive metadata (mtime, mode) is ignored.
     pub fn from_crbl(path: &Path) -> Result<Self, TreeError> {
         let data = std::fs::read(path).map_err(io_err(path))?;
+        Self::from_crbl_bytes(&data, path)
+    }
+
+    /// Reads a `.crbl` already in memory; `path` names it in errors.
+    pub fn from_crbl_bytes(data: &[u8], path: &Path) -> Result<Self, TreeError> {
         let invalid = |reason: String| TreeError::Invalid {
             path: path.to_path_buf(),
             reason,
         };
         let mut tree = Self::new();
-        let mut archive = tar::Archive::new(GzDecoder::new(&data[..]));
+        let mut archive = tar::Archive::new(GzDecoder::new(data));
         let entries = archive.entries().map_err(|e| invalid(e.to_string()))?;
         for entry in entries {
             let mut entry = entry.map_err(|e| invalid(e.to_string()))?;
