@@ -94,10 +94,13 @@ every pack is built in memory first, and if any has an error (or a warning with 
 it exits 1 and leaves `dist/` as it was. Otherwise it writes `dist/<name>.crbl` (mode 0644,
 atomically; `dist/` is created if missing) and prints `wrote dist/<name>.crbl` per pack. A
 whole-workspace build then removes any other `*.crbl` directly in `dist/` (a pack deleted or
-renamed); other files there are left alone, and `--pack` never removes anything. With no packs it
-prints `no packs in <packs-dir>/`. `check` writes nothing. A pack whose `package.json` `name`
-differs from its directory name is still built as `dist/<dir>.crbl` but raises the
-`pack-name-mismatch` warning, since Cribl identifies an imported pack by `name`.
+renamed); other files there are left alone, and `--pack` never removes anything. `dist/` must be a
+real directory: a symlinked `dist/` (`dist/ is a symlink; crbl-packer owns dist/ and will not write
+through it`), or a `dist/<name>.crbl` that exists but is not a regular file, is refused before
+anything is written. With no packs it prints `no packs in <packs-dir>/`. `check` writes nothing.
+A pack whose `package.json` `name` differs from its directory name is still built as
+`dist/<dir>.crbl` but raises the `pack-name-mismatch` warning, since Cribl identifies an imported
+pack by `name`.
 
 **`add <alias> <OWNER>/<REPO>[@<TAG>] [--pack <name>] [--asset <NAME>]`** - pins a GitHub release
 `.crbl` as a `url` + `sha256` dependency of a pack (same checks and output as the old `install`;
@@ -109,8 +112,8 @@ pack's release as its latest, so give the tag for those. It prints
 
 **`remove <alias> [--pack <name>]`** - deletes the alias's entry from the pack's `crbl-packer.yml`
 by text edit (comments and other entries kept; a `deps:` it cannot edit safely is refused with
-what to do by hand). Removing the last entry leaves `deps: {}`. Prints
-`removed <alias> from <pack>`. It does not look for `@<alias>/...` references; the next `check`
+what to do by hand). Removing the last entry leaves `deps: {}`, which a later `add` fills again.
+Prints `removed <alias> from <pack>`. It does not look for `@<alias>/...` references; the next `check`
 reports them as `unknown-alias`.
 
 **`upgrade [<alias>] [--pack <name>]`** - moves each `url` dependency to the newest release in its
