@@ -1,0 +1,14 @@
+cribl: 4.21.0-5bbb9984
+kind: pipeline
+reason: 'failed to load function: Invalid value for compress option: undefined'
+case:
+  conf:
+    compress: '1'
+    description: a
+    destination: '1'
+    separator: 'true'
+    suppressPreviews: true
+    type: lookup
+  description: 'true'
+  filter: 'true'
+  id: store

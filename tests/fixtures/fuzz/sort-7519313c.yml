@@ -1,0 +1,12 @@
+cribl: 4.21.0-5bbb9984
+kind: pipeline
+reason: 'failed to load function: invalid topN for QuickSortProvider (greater than maxEvents)'
+case:
+  conf:
+    comparisonExpression: 'true'
+    maxEvents: 18
+    suppressPreviews: true
+    topN: 57
+  description: a
+  filter: 'true'
+  id: sort

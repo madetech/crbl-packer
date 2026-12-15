@@ -512,6 +512,16 @@ fn what_cribl_fails_to_load_is_reported() {
              deploymentType: sentinel, masterName: a}}",
             "missing required key `rootNodes`",
         ),
+        // Invalid value for compress option: undefined
+        (
+            "{id: store, conf: {type: lookup, destination: a, compress: '1'}}",
+            "\"1\" is not one of: \"true\", \"false\", \"auto\"",
+        ),
+        // invalid topN for QuickSortProvider (greater than maxEvents)
+        (
+            "{id: sort, conf: {comparisonExpression: 'true', topN: 57, maxEvents: 18}}",
+            "`topN` is 57, more than `maxEvents` (18)",
+        ),
         // targetNames configuration isn't matching the number of sourceFields entries
         (
             "{id: mv_expand, conf: {sourceFields: [a, b, c], targetNames: [a]}}",
@@ -553,6 +563,9 @@ fn what_cribl_loads_passes() {
         "{id: serialize, conf: {type: json}}",
         "{id: mv_expand, conf: {sourceFields: [a, b], targetNames: [c, d]}}",
         "{id: mv_expand, conf: {sourceFields: [a, b]}}",
+        "{id: store, conf: {type: lookup, destination: a, compress: auto}}",
+        "{id: sort, conf: {comparisonExpression: 'true', topN: 18, maxEvents: 18}}",
+        "{id: sort, conf: {comparisonExpression: 'true', topN: 57}}",
         "{id: redis, conf: {commands: [{command: get, keyExpr: a}], deploymentType: cluster, \
          rootNodes: [{host: a, port: 1}]}}",
         "{id: redis, conf: {commands: [{command: get, keyExpr: a}], deploymentType: sentinel, \

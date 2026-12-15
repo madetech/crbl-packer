@@ -118,6 +118,12 @@ const NON_EMPTY_AT_RUNTIME: &[(&str, &str)] = &[
 const ALLOWED_AT_RUNTIME: &[(&str, &str, &[&str])] = &[
     // "invalid store type: a"
     ("FunctionConfSchemaStore", "type", &["lookup"]),
+    // "Invalid value for compress option: undefined"
+    (
+        "FunctionConfSchemaStore",
+        "compress",
+        &["true", "false", "auto"],
+    ),
     // `sender` mode: "Cannot read properties of undefined (reading 'createDestination')". Its
     // destination is a Cribl Search job, which Cribl Stream does not have.
     ("FunctionConfSchemaSend", "mode", &["metrics"]),
@@ -174,6 +180,13 @@ const SAME_LENGTH_AT_RUNTIME: &[(&str, &str, &str)] = &[
     ("FunctionConfSchemaMvExpand", "targetNames", "sourceFields"),
 ];
 
+/// Two numbers of a definition where the first, when both are set, must not be more than the
+/// second: (definition, number, its limit).
+const AT_MOST_AT_RUNTIME: &[(&str, &str, &str)] = &[
+    // "invalid topN for QuickSortProvider (greater than maxEvents)"
+    ("FunctionConfSchemaSort", "topN", "maxEvents"),
+];
+
 /// Cribl Search operators that Cribl Stream fails to load whatever their conf: (function id,
 /// the load error).
 pub const SEARCH_ONLY_FUNCTIONS: &[(&str, &str)] = &[
@@ -195,6 +208,7 @@ pub const SEARCH_ONLY_FUNCTIONS: &[(&str, &str)] = &[
 /// Keywords the overlays add, which `schema/cribl.json` never has.
 const RULE_MESSAGE: &str = "crbl:message";
 const SAME_LENGTH: &str = "crbl:sameLength";
+const AT_MOST: &str = "crbl:atMost";
 
 struct Schema {
     version: String,
@@ -272,6 +286,11 @@ fn overlay_runtime(defs: &mut Map<String, Value>) {
             SAME_LENGTH,
             Value::from(vec![*list, *other]),
         );
+    }
+    for (name, number, limit) in AT_MOST_AT_RUNTIME {
+        prop(defs, name, number);
+        prop(defs, name, limit);
+        push(def(defs, name), AT_MOST, Value::from(vec![*number, *limit]));
     }
 }
 
@@ -484,6 +503,25 @@ impl Validator<'_> {
                 self.report(
                     at,
                     format!("`{list}` has {n} items but `{other}` has {want}; they must match"),
+                );
+            }
+        }
+        for pair in s
+            .get(AT_MOST)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let number = |i: usize| {
+                let key = pair.get(i)?.as_str()?;
+                Some((key, m.get(key)?.as_f64()?))
+            };
+            if let (Some((key, x)), Some((limit, max))) = (number(0), number(1))
+                && x > max
+            {
+                self.report(
+                    at,
+                    format!("`{key}` is {x}, more than `{limit}` ({max}); it must not be"),
                 );
             }
         }

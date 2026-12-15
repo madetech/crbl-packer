@@ -383,6 +383,25 @@ impl Builder<'_> {
                 items.resize(want, first);
             }
         }
+        // Numbers the check needs to be at most another (`crbl:atMost`).
+        for pair in schema
+            .get("crbl:atMost")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let (Some(number), Some(limit)) = (pair[0].as_str(), pair[1].as_str()) else {
+                continue;
+            };
+            let Some(max) = out.get(limit).cloned() else {
+                continue;
+            };
+            if let Some(x) = out.get_mut(number)
+                && x.as_f64() > max.as_f64()
+            {
+                *x = max;
+            }
+        }
         Value::Object(out)
     }
 
