@@ -4,6 +4,34 @@ Captured from a real Cribl Stream `cribl/cribl:4.21.0` (build `4.21.0-5bbb9984`,
 via `scripts/cribl-reference-export.sh`. The fixture is `tests/fixtures/reference/reference.crbl`.
 Everything below was observed, not assumed, except where marked **(filesystem fallback)**.
 
+## 0. Official sources
+
+Cribl publishes an OpenAPI 3.1 spec, "Cribl API Reference". A copy is `upstream-openapi.yml` in
+[criblio/terraform-provider-criblio](https://github.com/criblio/terraform-provider-criblio). The copy
+checked on 2026-12-15 has `info.version: 4.21.0-5bbb9984`, the same build as `tests/e2e/CRIBL_IMAGE`.
+
+- It defines the API objects for `Pipeline` (the `conf` matches `conf.yml`), one
+  `PipelineFunction<Name>` schema per function id (73 in 4.21, `serde` among them), `Routes`, and
+  the pack-scoped `/p/{pack}/...` resources.
+- `PackRequestBody` accepts `source` as an uploaded file, a URL to a `.crbl`, or a Git URL, with a
+  semver `spec`.
+- `PackInstallInfo` has `dependencies` ("Map of Pack dependency identifiers to their version
+  constraints") and `exports`. No docs page explains them. Observed on 4.21.0 (2026-12-15): both
+  are read from `package.json` and returned by `GET /packs/<id>`, and nothing else. A pack whose
+  `dependencies` names a pack that is not installed, or an installed pack at a version outside the
+  range, imports with no warning; the pack it names can be uninstalled with no warning; nothing is
+  installed for it. So Cribl packs still cannot depend on other packs. What `exports` does at run
+  time was not tested.
+- These are API schemas. No Cribl document says that the files in a pack have the same shape,
+  and nothing defines the `.crbl` archive, the directory layout or the `package.json` fields.
+  The sections below remain the only source for those.
+
+Cribl's docs say about the container only that a `.crbl` is a tarball of regular files and
+directories (no symlinks), that the pack id is `package.json` `name`, and that a pack in Git is an
+exported `.crbl` extracted at the repository root
+([packs standards](https://docs.cribl.io/stream/packs-standards/),
+[external Git repos](https://docs.cribl.io/stream/pack-config-management-external-git-repo/)).
+
 ## 1. Archive layout (`tar tzvf`)
 
 Gzipped tar, produced by `GET /api/v1/packs/<id>/export?mode=merge`. Entries are at the **root** (no top folder, no `./` prefix).
