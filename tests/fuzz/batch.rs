@@ -14,8 +14,19 @@ pub const ROUTE_CASE: &str = "fz_route";
 
 /// One function under test.
 pub struct Case {
+    /// The function type id (for reporting). Not a pipeline name; see `pipeline_name`.
     pub id: String,
     pub function: Value,
+}
+
+/// The pipeline, route and event id of case `n` in a batch: the one place the name is built.
+pub fn pipeline_name(n: usize) -> String {
+    format!("fz_{n}")
+}
+
+/// The pipeline names of `cases`, in order; pass these to `events` and `pipeline_verdicts`.
+pub fn pipeline_names(cases: &[Case]) -> Vec<String> {
+    (0..cases.len()).map(pipeline_name).collect()
 }
 
 fn marker(pipeline: &str) -> Value {
@@ -53,7 +64,7 @@ pub fn pipeline_pack(pack_id: &str, cases: &[Case]) -> PackTree {
     let mut routes = vec![control_route()];
     let mut pipelines = Vec::new();
     for (n, case) in cases.iter().enumerate() {
-        let name = format!("fz_{n}");
+        let name = pipeline_name(n);
         routes.push(json!({"id": name, "name": name, "pipeline": name,
             "filter": format!("fz_case=='{name}'"), "final": true, "output": "default"}));
         pipelines.push((

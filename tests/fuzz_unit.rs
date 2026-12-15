@@ -285,11 +285,11 @@ fn file_name_is_function_id_and_hash() {
 
 fn two_cases() -> Vec<batch::Case> {
     let s = Schema::load();
-    ["fz_a", "fz_b"]
+    ["eval", "serde"]
         .iter()
-        .map(|_| batch::Case {
-            id: String::new(),
-            function: baseline(&s, s.function_schema("eval"), &mut Rng::new(1)).value,
+        .map(|id| batch::Case {
+            id: id.to_string(),
+            function: baseline(&s, s.function_schema(id), &mut Rng::new(1)).value,
         })
         .collect()
 }
@@ -334,6 +334,28 @@ fn pipeline_pack_routes_each_case_to_its_pipeline() {
         json!({"id": "eval", "filter": "true",
             "conf": {"add": [{"name": "fz_reached", "value": "'fz_1'"}]}})
     );
+    for (n, c) in two_cases().iter().enumerate() {
+        let conf = yaml_at(&tree, &format!("default/pipelines/fz_{n}/conf.yml"));
+        assert_eq!(conf["functions"][0], c.function, "fz_{n}");
+        assert_eq!(conf["functions"][0]["id"], json!(c.id));
+    }
+}
+
+#[test]
+fn event_ids_match_route_filters_one_for_one() {
+    let cases = two_cases();
+    let names = batch::pipeline_names(&cases);
+    assert_eq!(names, ["fz_0", "fz_1"]);
+    let tree = batch::pipeline_pack("fz_batch", &cases);
+    let table = yaml_at(&tree, "default/pipelines/route.yml");
+    let routes = table["routes"].as_array().unwrap();
+    let events = batch::events(&names);
+    assert_eq!(events.len(), routes.len());
+    for (e, r) in events.iter().zip(routes) {
+        let id = e["fz_case"].as_str().unwrap();
+        assert_eq!(r["filter"], json!(format!("fz_case=='{id}'")));
+        assert_eq!(r["pipeline"], json!(id));
+    }
 }
 
 #[test]
@@ -371,8 +393,7 @@ fn route_pack_and_valid_route_table_pass_the_check() {
 
 #[test]
 fn events_put_the_control_first() {
-    let ids = vec!["fz_0".to_string(), "fz_1".to_string()];
-    let events = batch::events(&ids);
+    let events = batch::events(&batch::pipeline_names(&two_cases()));
     assert_eq!(events.len(), 3);
     assert_eq!(events[0]["fz_case"], json!("fz_target"));
     assert_eq!(
@@ -397,7 +418,7 @@ fn body(reached: &[&str], stderr: &[String]) -> Value {
 }
 
 fn ids() -> Vec<String> {
-    vec!["fz_0".to_string(), "fz_1".to_string()]
+    batch::pipeline_names(&two_cases())
 }
 
 #[test]
