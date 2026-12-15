@@ -58,7 +58,7 @@ fn every_function_type_is_known() {
 
 /// Whether Cribl Stream cannot load function `id` at all, so the check always warns on it.
 fn search_only(id: &str) -> bool {
-    SEARCH_ONLY_FUNCTIONS.iter().any(|(f, _)| *f == id)
+    SEARCH_ONLY_FUNCTIONS.contains(&id)
 }
 
 #[test]
@@ -283,10 +283,10 @@ fn pattern_table_covers_every_schema_pattern() {
             _ => {}
         }
     }
-    let raw =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/schema/cribl.json")).unwrap();
+    // The check's definitions: `schema/cribl.json` and the overlays.
+    let defs = Value::Object(crbl_packer::schema::defs().clone());
     let mut patterns = Default::default();
-    collect(&serde_json::from_str(&raw).unwrap(), &mut patterns);
+    collect(&defs, &mut patterns);
     assert!(!patterns.is_empty());
     for p in &patterns {
         let (_, valid, invalid) = PATTERN_VALUES

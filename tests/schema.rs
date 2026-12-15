@@ -403,7 +403,17 @@ fn what_cribl_fails_to_load_is_reported() {
         ("{id: code, conf: {}}", "missing required key `code`"),
         (
             "{id: code, conf: {code: ''}}",
-            "conf.code: is shorter than 1",
+            "conf.code: is empty or only white space",
+        ),
+        // The loader trims `code` first (code/index.js `t.code=t.code?t.code.trim():""`), with
+        // ECMAScript's white space: U+FEFF and U+3000 too.
+        (
+            "{id: code, conf: {code: \"  \\n\\t \"}}",
+            "conf.code: is empty or only white space",
+        ),
+        (
+            "{id: code, conf: {code: \"\\uFEFF\\u00A0\\u3000\"}}",
+            "conf.code: is empty or only white space",
         ),
         // Unsupported OTLP version undefined
         (
@@ -414,6 +424,10 @@ fn what_cribl_fails_to_load_is_reported() {
         (
             "{id: regex_filter, conf: {}}",
             "missing required key `regex`",
+        ),
+        (
+            "{id: regex_filter, conf: {regex: ''}}",
+            "conf.regex: is shorter than 1",
         ),
         // Templates configuration is required and cannot be empty
         (
@@ -430,10 +444,18 @@ fn what_cribl_fails_to_load_is_reported() {
             "{id: store, conf: {type: lookup}}",
             "missing required key `destination`",
         ),
+        (
+            "{id: store, conf: {type: lookup, destination: ''}}",
+            "conf.destination: is shorter than 1",
+        ),
         // sendUrlTemplate field is required
         (
             "{id: send, conf: {searchId: a, mode: metrics}}",
             "missing required key `sendUrlTemplate`",
+        ),
+        (
+            "{id: send, conf: {searchId: a, sendUrlTemplate: '', mode: metrics}}",
+            "conf.sendUrlTemplate: is shorter than 1",
         ),
         // sender mode: Cannot read properties of undefined (reading 'createDestination')
         (
@@ -443,6 +465,11 @@ fn what_cribl_fails_to_load_is_reported() {
         (
             "{id: send, conf: {searchId: a, sendUrlTemplate: a, mode: sender}}",
             "\"sender\" is not one of: \"metrics\"",
+        ),
+        // `metrics` with `tee` runs as `sender`: the same 'createDestination' error.
+        (
+            "{id: send, conf: {searchId: a, sendUrlTemplate: a, mode: metrics, tee: true}}",
+            "mode `metrics` with `tee: true` runs as `sender`, which Cribl Stream cannot load",
         ),
         // Ruleset type and ID (or full ruleset) are required
         (
@@ -522,19 +549,29 @@ fn what_cribl_fails_to_load_is_reported() {
             "{id: sort, conf: {comparisonExpression: 'true', topN: 57, maxEvents: 18}}",
             "`topN` is 57, more than `maxEvents` (18)",
         ),
+        (
+            "{id: sort, conf: {comparisonExpression: 'true', topN: 10000, maxEvents: 9999}}",
+            "`topN` is 10000, more than `maxEvents` (9999)",
+        ),
+        (
+            "{id: sort, conf: {comparisonExpression: 'true', topN: 2, maxEvents: 1.5}}",
+            "`topN` is 2, more than `maxEvents` (1.5)",
+        ),
         // targetNames configuration isn't matching the number of sourceFields entries
         (
             "{id: mv_expand, conf: {sourceFields: [a, b, c], targetNames: [a]}}",
             "`targetNames` has 1 items but `sourceFields` has 3",
         ),
     ];
-    for (function, want) in cases {
-        let d = function_diags(function);
-        assert!(
-            d.iter().any(|m| m.contains(want)),
-            "{function}: want {want:?}, got {d:?}"
-        );
-    }
+    let failed: Vec<String> = cases
+        .iter()
+        .filter_map(|(function, want)| {
+            let d = function_diags(function);
+            (!d.iter().any(|m| m.contains(want)))
+                .then(|| format!("{function}: want {want:?}, got {d:?}"))
+        })
+        .collect();
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
 #[test]
@@ -546,6 +583,11 @@ fn what_cribl_loads_passes() {
         "{id: lookup, conf: {file: a, inFields: [{eventField: a}]}}",
         "{id: sidlookup, conf: {fields: []}}",
         "{id: code, conf: {code: '1'}}",
+        "{id: code, conf: {code: ' 1 '}}",
+        "{id: regex_filter, conf: {regex: ' '}}",
+        "{id: store, conf: {type: lookup, destination: ' '}}",
+        "{id: send, conf: {searchId: a, sendUrlTemplate: ' ', mode: metrics}}",
+        "{id: send, conf: {searchId: a, sendUrlTemplate: a, mode: metrics, tee: false}}",
         "{id: otlp_traces, conf: {otlpVersion: 0.10.0}}",
         "{id: regex_filter, conf: {regex: /a/}}",
         "{id: handlebars, conf: {templates: [{id: a, content: a, type: a}]}}",
@@ -566,12 +608,94 @@ fn what_cribl_loads_passes() {
         "{id: store, conf: {type: lookup, destination: a, compress: auto}}",
         "{id: sort, conf: {comparisonExpression: 'true', topN: 18, maxEvents: 18}}",
         "{id: sort, conf: {comparisonExpression: 'true', topN: 57}}",
+        // The loader ignores `maxEvents: 0` (sort/index.js `if(t.maxEvents)`).
+        "{id: sort, conf: {comparisonExpression: 'true', topN: 57, maxEvents: 0}}",
+        "{id: sort, conf: {comparisonExpression: 'true', topN: 0, maxEvents: 5}}",
+        // When `topN` and `maxEvents` are both 10000 or more, the loader sets `topN` to 10000.
+        "{id: sort, conf: {comparisonExpression: 'true', topN: 10001, maxEvents: 10000}}",
+        "{id: sort, conf: {comparisonExpression: 'true', topN: 2e12, maxEvents: 1e12}}",
         "{id: redis, conf: {commands: [{command: get, keyExpr: a}], deploymentType: cluster, \
          rootNodes: [{host: a, port: 1}]}}",
         "{id: redis, conf: {commands: [{command: get, keyExpr: a}], deploymentType: sentinel, \
          masterName: a, rootNodes: [{host: a, port: 1}]}}",
     ];
-    for function in cases {
-        assert_eq!(function_diags(function), Vec::<String>::new(), "{function}");
+    let failed: Vec<String> = cases
+        .iter()
+        .filter_map(|function| {
+            let d = function_diags(function);
+            (!d.is_empty()).then(|| format!("{function}: got {d:?}"))
+        })
+        .collect();
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+#[test]
+fn the_loader_checks_skip_a_disabled_function() {
+    // Cribl 4.21 does not load a function with `disabled: true`: each of these, which fails to
+    // load when enabled, gave no `failed to load function` error in preview.
+    let cases: &[&str] = &[
+        "{id: lookup, disabled: true, conf: {file: a}}",
+        "{id: flatten, disabled: true, conf: {}}",
+        "{id: code, disabled: true, conf: {code: ''}}",
+        "{id: send, disabled: true, conf: {searchId: a, sendUrlTemplate: a}}",
+        "{id: sort, disabled: true, conf: {comparisonExpression: 'true', topN: 57, maxEvents: 18}}",
+        "{id: join, disabled: true, conf: {stageId: a, searchJobId: a, \
+         fieldConditions: [{leftFieldName: a, rightFieldName: a}]}}",
+        "{id: window, disabled: true, conf: {eventWindowId: 1, registeredFunctions: [prev]}}",
+    ];
+    let failed: Vec<String> = cases
+        .iter()
+        .filter_map(|function| {
+            let d = function_diags(function);
+            (!d.is_empty()).then(|| format!("{function}: got {d:?}"))
+        })
+        .collect();
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+#[test]
+fn the_api_schema_still_applies_to_a_disabled_function() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "{id: code, disabled: true, conf: {code: a, fz: 1}}",
+            "unknown key `fz`",
+        ),
+        (
+            "{id: flatten, disabled: true, conf: {fields: 1}}",
+            "conf.fields: expected array, found integer",
+        ),
+        (
+            "{id: fz_nope, disabled: true}",
+            "unknown function `fz_nope`",
+        ),
+    ];
+    for (function, want) in cases {
+        let d = function_diags(function);
+        assert!(
+            d.iter().any(|m| m.contains(want)),
+            "{function}: want {want:?}, got {d:?}"
+        );
     }
+}
+
+#[test]
+fn the_loader_checks_apply_to_an_enabled_function() {
+    // Cribl 4.21 loads (and fails) these: `disabled: false`, and a function in a disabled group.
+    let d = function_diags("{id: lookup, disabled: false, conf: {file: a}}");
+    assert!(
+        d.iter()
+            .any(|m| m.contains("missing required key `inFields`")),
+        "{d:?}"
+    );
+    let conf = "groups:\n  g1: {name: g1, disabled: true}\nfunctions:\n  - {id: lookup, groupId: g1, \
+                conf: {file: a}}\n";
+    let d: Vec<String> = schema_diags(conf, &[])
+        .into_iter()
+        .map(|d| d.message)
+        .collect();
+    assert!(
+        d.iter()
+            .any(|m| m.contains("missing required key `inFields`")),
+        "{d:?}"
+    );
 }

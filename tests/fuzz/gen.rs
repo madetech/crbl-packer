@@ -73,7 +73,8 @@ pub fn known_good(function: &str, pointer: &str) -> Option<&'static str> {
         .map(|(_, _, v)| *v)
 }
 
-/// One row per distinct `pattern` in `schema/cribl.json`: a string it accepts and one it rejects.
+/// One row per distinct `pattern` in the check's definitions (`schema/cribl.json` and the
+/// overlays of `src/schema.rs`): a string it accepts and one it rejects.
 pub const PATTERN_VALUES: &[(&str, &str, &str)] = &[
     (r"^\d+\s*(?:\w{2})?$", "1", "a"),
     (r"\d+[sm]$", "1s", "a"),
@@ -83,6 +84,12 @@ pub const PATTERN_VALUES: &[(&str, &str, &str)] = &[
     (r#"^[a-zA-Z$_][a-zA-Z0-9$_\[\]\.'"]*$"#, "a", "1"),
     (r"^[a-zA-Z0-9_\.]+$", "a", "-"),
     (r"^(?!__).+", "a", "__x"),
+    // Code `code` (NON_EMPTY_AT_RUNTIME): not only white space.
+    (
+        r"[^\t\n\x{0B}\x{0C}\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]",
+        "a",
+        " ",
+    ),
 ];
 
 pub struct Schema {

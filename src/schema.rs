@@ -12,9 +12,11 @@
 //! warning.
 //!
 //! The API schema is looser than Cribl's function loader. Overlays (`*_AT_RUNTIME`,
-//! `SEARCH_ONLY_FUNCTIONS`) add what the loader was seen to need on Cribl 4.21.
+//! `SEARCH_ONLY_FUNCTIONS`) add what the loader was seen to need on Cribl 4.21. Cribl does not
+//! load a function with `disabled: true`, so the overlays do not apply to it; the API schema does.
 
 use std::collections::{BTreeSet, HashMap};
+use std::ops::Range;
 use std::sync::{Mutex, OnceLock};
 
 use regex::Regex;
@@ -72,6 +74,9 @@ const DEFAULTED_ON_LOAD: &[(&str, &str)] = &[("RouteConf", "name"), ("RouteConf"
 // function that breaks one of them loads in no pipeline. Each was observed on 4.21.0 by the
 // schema fuzz suite or a preview probe (docs/cribl-format-notes.md section 0); each comment
 // quotes Cribl's load error. Definitions and keys are checked to exist when the schema loads.
+// They do not apply to a function with `disabled: true`: in preview, Cribl 4.21 gave no load
+// error for a disabled Lookup without `inFields`, Flatten without `fields`, Code with empty
+// `code`, Send without `mode`, Sort with `topN` > `maxEvents`, `join` or `window`.
 
 /// Keys the function loader needs, although the API schema leaves them optional: (definition,
 /// key).
@@ -105,16 +110,59 @@ const REQUIRED_AT_RUNTIME: &[(&str, &str)] = &[
     ("RedisDeploymentTypeSentinel", "rootNodes"),
 ];
 
-/// Lists and strings the function loader refuses when empty: (definition, key).
-const NON_EMPTY_AT_RUNTIME: &[(&str, &str)] = &[
-    // "Code can't be left empty!"
-    ("FunctionConfSchemaCode", "code"),
+/// What the function loader refuses as empty.
+#[derive(Clone, Copy)]
+enum Empty {
+    /// A list with no items, or the string `""`: the loader tests the value for truth.
+    NoItemsOrChars,
+    /// A string that is `""` or only white space: the loader trims it first.
+    OnlyWhiteSpace,
+}
+
+/// Lists and strings the function loader refuses when empty: (definition, key, what is empty).
+const NON_EMPTY_AT_RUNTIME: &[(&str, &str, Empty)] = &[
+    // "Code can't be left empty!"; code/index.js: `t.code=t.code?t.code.trim():""` then
+    // `if(!t.code)throw`. Probe: "  \n\t " fails, " 1 " loads.
+    ("FunctionConfSchemaCode", "code", Empty::OnlyWhiteSpace),
     // "Templates configuration is required and cannot be empty"
-    ("FunctionConfSchemaHandlebars", "templates"),
+    (
+        "FunctionConfSchemaHandlebars",
+        "templates",
+        Empty::NoItemsOrChars,
+    ),
+    // "missing required parameter: regex"; regex_filter/index.js: `if(r.regex){...}else{throw`.
+    // Probe: "" fails, " " loads.
+    (
+        "FunctionConfSchemaRegexFilter",
+        "regex",
+        Empty::NoItemsOrChars,
+    ),
+    // "destination required for store type lookup"; store/index.js tests `t.destination` for
+    // truth. Probe: "" fails, " " loads.
+    (
+        "FunctionConfSchemaStore",
+        "destination",
+        Empty::NoItemsOrChars,
+    ),
+    // "sendUrlTemplate field is required"; send/index.js: `if(!sendUrlTemplate)throw`. Probe: ""
+    // fails, " " loads.
+    (
+        "FunctionConfSchemaSend",
+        "sendUrlTemplate",
+        Empty::NoItemsOrChars,
+    ),
 ];
+
+/// The pattern for `Empty::OnlyWhiteSpace`: one character that ECMAScript's `String.trim` keeps
+/// (not WhiteSpace or LineTerminator). `\s` would differ: it matches U+0085 and not U+FEFF.
+const NOT_ONLY_WHITE_SPACE: &str = "[^\\t\\n\\x{0B}\\x{0C}\\r \\x{A0}\\x{1680}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}\\x{FEFF}]";
 
 /// The only values the function loader takes for a key the API schema leaves open or wider:
 /// (definition, key, values).
+///
+/// Each entry needs evidence from Cribl's code or a probe that every other value fails. The fuzz
+/// suite cannot find an entry that leaves out a value Cribl loads: it generates functions from
+/// these overlaid definitions, so it never tries such a value.
 const ALLOWED_AT_RUNTIME: &[(&str, &str, &[&str])] = &[
     // "invalid store type: a"
     ("FunctionConfSchemaStore", "type", &["lookup"]),
@@ -171,6 +219,14 @@ const RULES_AT_RUNTIME: &[(&str, &str, &str)] = &[
         "needs `rulesetId` or `ruleset`",
         r#"{"anyOf": [{"required": ["rulesetId"]}, {"required": ["ruleset"]}]}"#,
     ),
+    // send/index.js: `if(mode==="metrics"&&tee){mode=SENDER_MODE}`, then `sender` fails with
+    // "Cannot read properties of undefined (reading 'createDestination')" (see
+    // ALLOWED_AT_RUNTIME). Probe: `tee: true` fails; `tee: false` and no `tee` load.
+    (
+        "FunctionConfSchemaSend",
+        "mode `metrics` with `tee: true` runs as `sender`, which Cribl Stream cannot load",
+        r#"{"properties": {"tee": {"enum": [false]}}}"#,
+    ),
 ];
 
 /// Two lists of a definition that must have the same number of items: (definition, list, the
@@ -181,28 +237,27 @@ const SAME_LENGTH_AT_RUNTIME: &[(&str, &str, &str)] = &[
 ];
 
 /// Two numbers of a definition where the first, when both are set, must not be more than the
-/// second: (definition, number, its limit).
-const AT_MOST_AT_RUNTIME: &[(&str, &str, &str)] = &[
-    // "invalid topN for QuickSortProvider (greater than maxEvents)"
-    ("FunctionConfSchemaSort", "topN", "maxEvents"),
+/// second: (definition, number, its limit, the limits the rule applies to). Outside that range
+/// the loader ignores or changes the numbers.
+const AT_MOST_AT_RUNTIME: &[(&str, &str, &str, Range<f64>)] = &[
+    // "invalid topN for QuickSortProvider (greater than maxEvents)". sort/index.js:
+    // `if(!(t.topN<D||t.maxEvents<D)){t.topN=D}` with D = DEFAULT_SORT_MAX_EVENTS_IN_MEMORY, then
+    // `if(t.topN)s.topN=t.topN` and `if(t.maxEvents)s.maxEvents=t.maxEvents`. So `maxEvents: 0`
+    // is ignored, and with `maxEvents` >= D any `topN` loads. D is 10000 (Cribl logged "applying
+    // implicit topN to sort" with `topN: 10000`). Probe: 57/0, 10001/10000 and 2e12/1e12 load;
+    // 57/18, 10000/9999 and 2/1.5 fail. (`maxEvents` below 1 fails another way: "invalid
+    // maxEvents for QuickSortProvider".)
+    ("FunctionConfSchemaSort", "topN", "maxEvents", 1.0..10000.0),
 ];
 
-/// Cribl Search operators that Cribl Stream fails to load whatever their conf: (function id,
-/// the load error).
-pub const SEARCH_ONLY_FUNCTIONS: &[(&str, &str)] = &[
-    (
-        "join",
-        "Cannot read properties of undefined (reading 'getRepo')",
-    ),
-    (
-        "union",
-        "Cannot read properties of undefined (reading 'getRepo')",
-    ),
-    (
-        "window",
-        "window is not defined; for a known window function: multiple window function \
-         declarations with same name",
-    ),
+/// Cribl Search operators that Cribl Stream fails to load whatever their conf (function ids).
+pub const SEARCH_ONLY_FUNCTIONS: &[&str] = &[
+    // join and union: "Cannot read properties of undefined (reading 'getRepo')", with every key
+    // set.
+    "join", "union",
+    // "window is not defined"; for a known window function ("prev", "row_number"): "multiple
+    // window function declarations with same name".
+    "window",
 ];
 
 /// Keywords the overlays add, which `schema/cribl.json` never has.
@@ -212,7 +267,10 @@ const AT_MOST: &str = "crbl:atMost";
 
 struct Schema {
     version: String,
+    /// The API schema with the overlays: what the check applies to an enabled function.
     defs: Map<String, Value>,
+    /// The API schema alone: what the check applies to a function with `disabled: true`.
+    api_defs: Map<String, Value>,
 }
 
 fn schema() -> &'static Schema {
@@ -226,10 +284,12 @@ fn schema() -> &'static Schema {
                 req.retain(|k| k != key);
             }
         }
+        let api_defs = defs.clone();
         overlay_runtime(&mut defs);
         Schema {
             version: v["version"].as_str().expect("version").to_string(),
             defs,
+            api_defs,
         }
     })
 }
@@ -258,14 +318,13 @@ fn overlay_runtime(defs: &mut Map<String, Value>) {
         prop(defs, name, key);
         push(def(defs, name), "required", Value::from(*key));
     }
-    for (name, key) in NON_EMPTY_AT_RUNTIME {
+    for (name, key, empty) in NON_EMPTY_AT_RUNTIME {
         let p = prop(defs, name, key);
-        let keyword = if p["type"] == "array" {
-            "minItems"
-        } else {
-            "minLength"
-        };
-        p[keyword] = Value::from(1);
+        match (empty, p["type"] == "array") {
+            (Empty::OnlyWhiteSpace, _) => p["pattern"] = Value::from(NOT_ONLY_WHITE_SPACE),
+            (Empty::NoItemsOrChars, true) => p["minItems"] = Value::from(1),
+            (Empty::NoItemsOrChars, false) => p["minLength"] = Value::from(1),
+        }
     }
     for (name, key, values) in ALLOWED_AT_RUNTIME {
         prop(defs, name, key)["enum"] = Value::from(values.to_vec());
@@ -287,10 +346,14 @@ fn overlay_runtime(defs: &mut Map<String, Value>) {
             Value::from(vec![*list, *other]),
         );
     }
-    for (name, number, limit) in AT_MOST_AT_RUNTIME {
+    for (name, number, limit, range) in AT_MOST_AT_RUNTIME {
         prop(defs, name, number);
         prop(defs, name, limit);
-        push(def(defs, name), AT_MOST, Value::from(vec![*number, *limit]));
+        push(
+            def(defs, name),
+            AT_MOST,
+            serde_json::json!([number, limit, range.start, range.end]),
+        );
     }
 }
 
@@ -334,6 +397,7 @@ pub fn check_tree(tree: &PackTree, diags: &mut Diagnostics) {
         }
         let mut v = Validator {
             custom: &custom,
+            defs: &schema().defs,
             problems: Vec::new(),
         };
         v.check(&value, root, &mut Vec::new());
@@ -397,6 +461,8 @@ pub fn pattern_supported(p: &str) -> bool {
 
 struct Validator<'a> {
     custom: &'a BTreeSet<String>,
+    /// The definitions `$ref`s resolve in: with the overlays, or for a disabled function without.
+    defs: &'static Map<String, Value>,
     problems: Vec<(String, String)>,
 }
 
@@ -405,14 +471,20 @@ impl Validator<'_> {
         self.problems.push((render(at), problem));
     }
 
+    /// A validator for a part whose problems are reported, or not, by this one.
+    fn sub(&self) -> Validator<'_> {
+        Validator {
+            custom: self.custom,
+            defs: self.defs,
+            problems: Vec::new(),
+        }
+    }
+
     fn check(&mut self, v: &Value, s: &Value, at: &mut Vec<String>) {
         let Some(s) = s.as_object() else { return };
         if let Some(message) = s.get(RULE_MESSAGE).and_then(Value::as_str) {
             // A runtime rule: one warning in its own words, not the problems of its parts.
-            let mut sub = Validator {
-                custom: self.custom,
-                problems: Vec::new(),
-            };
+            let mut sub = self.sub();
             let mut inner = s.clone();
             inner.remove(RULE_MESSAGE);
             sub.check(v, &Value::Object(inner), at);
@@ -422,7 +494,7 @@ impl Validator<'_> {
             return;
         }
         if let Some(r) = s.get("$ref").and_then(Value::as_str) {
-            let target = resolve(r);
+            let target = resolve(self.defs, r);
             self.check(v, target, at);
         }
         if let Some(t) = s.get("type")
@@ -516,7 +588,12 @@ impl Validator<'_> {
                 let key = pair.get(i)?.as_str()?;
                 Some((key, m.get(key)?.as_f64()?))
             };
+            let applies = |max: f64| {
+                let bound = |i: usize| pair.get(i).and_then(Value::as_f64);
+                bound(2).is_none_or(|lo| max >= lo) && bound(3).is_none_or(|hi| max < hi)
+            };
             if let (Some((key, x)), Some((limit, max))) = (number(0), number(1))
+                && applies(max)
                 && x > max
             {
                 self.report(
@@ -582,10 +659,12 @@ impl Validator<'_> {
         if let Some(p) = s.get("pattern").and_then(Value::as_str)
             && pattern_matches(p, text) == Some(false)
         {
-            self.report(
-                at,
-                format!("{} does not match the pattern `{p}`", show_str(text)),
-            );
+            let problem = if p == NOT_ONLY_WHITE_SPACE {
+                "is empty or only white space".to_string()
+            } else {
+                format!("{} does not match the pattern `{p}`", show_str(text))
+            };
+            self.report(at, problem);
         }
     }
 
@@ -607,15 +686,22 @@ impl Validator<'_> {
     /// `id`) and the value has that key, only the matching branch applies. Otherwise the value
     /// passes if any branch passes, and the problems of the closest branch are reported.
     fn check_branches(&mut self, v: &Value, branches: &[Value], at: &mut Vec<String>) {
-        if let Some(key) = discriminator(branches)
+        if let Some(key) = discriminator(self.defs, branches)
             && let Some(tag) = v.get(&key)
         {
             if key == FUNCTION_ID && tag.as_str().is_some_and(|id| self.custom.contains(id)) {
                 return; // a function this pack defines itself
             }
+            // Cribl does not load a disabled function, so only the API schema applies to it.
+            let disabled = key == FUNCTION_ID && v.get("disabled") == Some(&Value::Bool(true));
+            let defs = self.defs;
+            if disabled {
+                self.defs = &schema().api_defs;
+            }
             if key == FUNCTION_ID
+                && !disabled
                 && let Some(id) = tag.as_str()
-                && SEARCH_ONLY_FUNCTIONS.iter().any(|(f, _)| *f == id)
+                && SEARCH_ONLY_FUNCTIONS.contains(&id)
             {
                 self.report(
                     at,
@@ -626,7 +712,7 @@ impl Validator<'_> {
             }
             let chosen: Vec<&Value> = branches
                 .iter()
-                .filter(|b| fixed_values(b, &key).is_some_and(|vals| vals.contains(tag)))
+                .filter(|b| fixed_values(self.defs, b, &key).is_some_and(|vals| vals.contains(tag)))
                 .collect();
             if chosen.is_empty() {
                 let problem = if key == FUNCTION_ID {
@@ -635,9 +721,11 @@ impl Validator<'_> {
                     format!("unknown `{key}` {}", show_tick(tag))
                 };
                 self.report(at, problem);
-                return;
+            } else {
+                self.check_branches_any(v, &chosen, at);
             }
-            return self.check_branches_any(v, &chosen, at);
+            self.defs = defs;
+            return;
         }
         let all: Vec<&Value> = branches.iter().collect();
         self.check_branches_any(v, &all, at);
@@ -647,10 +735,7 @@ impl Validator<'_> {
         let mut best: Option<Vec<(String, String)>> = None;
         let mut all = Vec::new();
         for b in branches {
-            let mut sub = Validator {
-                custom: self.custom,
-                problems: Vec::new(),
-            };
+            let mut sub = self.sub();
             sub.check(v, b, at);
             if sub.problems.is_empty() {
                 return;
@@ -693,24 +778,28 @@ impl Validator<'_> {
 }
 
 /// The key every branch fixes with an `enum`, looking through `$ref` and `allOf`.
-fn discriminator(branches: &[Value]) -> Option<String> {
-    let first = props_of(branches.first()?);
+fn discriminator(defs: &Map<String, Value>, branches: &[Value]) -> Option<String> {
+    let first = props_of(defs, branches.first()?);
     first
         .keys()
-        .find(|k| branches.iter().all(|b| fixed_values(b, k).is_some()))
+        .find(|k| branches.iter().all(|b| fixed_values(defs, b, k).is_some()))
         .cloned()
 }
 
-fn fixed_values(branch: &Value, key: &str) -> Option<Vec<Value>> {
-    props_of(branch).get(key)?.get("enum")?.as_array().cloned()
+fn fixed_values(defs: &Map<String, Value>, branch: &Value, key: &str) -> Option<Vec<Value>> {
+    props_of(defs, branch)
+        .get(key)?
+        .get("enum")?
+        .as_array()
+        .cloned()
 }
 
 /// The `properties` of a schema, merged across `$ref` and `allOf`.
-fn props_of(s: &Value) -> Map<String, Value> {
+fn props_of(defs: &Map<String, Value>, s: &Value) -> Map<String, Value> {
     let mut out = Map::new();
     let Some(m) = s.as_object() else { return out };
     if let Some(r) = m.get("$ref").and_then(Value::as_str) {
-        out.extend(props_of(resolve(r)));
+        out.extend(props_of(defs, resolve(defs, r)));
     }
     for sub in m
         .get("allOf")
@@ -718,7 +807,7 @@ fn props_of(s: &Value) -> Map<String, Value> {
         .into_iter()
         .flatten()
     {
-        out.extend(props_of(sub));
+        out.extend(props_of(defs, sub));
     }
     if let Some(p) = m.get("properties").and_then(Value::as_object) {
         out.extend(p.clone());
@@ -726,10 +815,10 @@ fn props_of(s: &Value) -> Map<String, Value> {
     out
 }
 
-fn resolve(r: &str) -> &'static Value {
+fn resolve<'a>(defs: &'a Map<String, Value>, r: &str) -> &'a Value {
     static NULL: Value = Value::Null;
     r.strip_prefix("#/$defs/")
-        .and_then(|name| schema().defs.get(name))
+        .and_then(|name| defs.get(name))
         .unwrap_or(&NULL)
 }
 
