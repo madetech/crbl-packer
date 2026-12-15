@@ -219,6 +219,16 @@ const RULES_AT_RUNTIME: &[(&str, &str, &str)] = &[
         "needs `rulesetId` or `ruleset`",
         r#"{"anyOf": [{"required": ["rulesetId"]}, {"required": ["ruleset"]}]}"#,
     ),
+    // "invalid value for rowLimit in mv-expand configuration"; mv_expand/index.js: unless
+    // `r.rowLimit==null`, `if(rowLimit<1||rowLimit>Number.MAX_SAFE_INTEGER||
+    // Math.floor(rowLimit)!==rowLimit)throw`. Probe: 0, -1 and 1.5 fail; 1, 5.0, null and no
+    // `rowLimit` load.
+    (
+        "FunctionConfSchemaMvExpand",
+        "`rowLimit` must be a whole number from 1 to 9007199254740991",
+        r#"{"properties": {"rowLimit": {"type": ["integer", "null"], "minimum": 1,
+            "maximum": 9007199254740991}}}"#,
+    ),
     // send/index.js: `if(mode==="metrics"&&tee){mode=SENDER_MODE}`, then `sender` fails with
     // "Cannot read properties of undefined (reading 'createDestination')" (see
     // ALLOWED_AT_RUNTIME). Probe: `tee: true` fails; `tee: false` and no `tee` load.

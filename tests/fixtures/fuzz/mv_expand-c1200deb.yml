@@ -1,0 +1,14 @@
+cribl: 4.21.0-5bbb9984
+kind: pipeline
+reason: 'failed to load function: invalid value for rowLimit in mv-expand configuration'
+case:
+  conf:
+    itemIndexName: '1'
+    rowLimit: 0
+    sourceFields:
+    - '''x'''
+    - a
+    - '1'
+  description: 'true'
+  filter: '''x'''
+  id: mv_expand

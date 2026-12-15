@@ -562,6 +562,19 @@ fn what_cribl_fails_to_load_is_reported() {
             "{id: mv_expand, conf: {sourceFields: [a, b, c], targetNames: [a]}}",
             "`targetNames` has 1 items but `sourceFields` has 3",
         ),
+        // invalid value for rowLimit in mv-expand configuration
+        (
+            "{id: mv_expand, conf: {sourceFields: [a], rowLimit: 0}}",
+            "`rowLimit` must be a whole number from 1 to 9007199254740991",
+        ),
+        (
+            "{id: mv_expand, conf: {sourceFields: [a], rowLimit: -1}}",
+            "`rowLimit` must be a whole number from 1 to 9007199254740991",
+        ),
+        (
+            "{id: mv_expand, conf: {sourceFields: [a], rowLimit: 1.5}}",
+            "`rowLimit` must be a whole number from 1 to 9007199254740991",
+        ),
     ];
     let failed: Vec<String> = cases
         .iter()
@@ -605,6 +618,8 @@ fn what_cribl_loads_passes() {
         "{id: serialize, conf: {type: json}}",
         "{id: mv_expand, conf: {sourceFields: [a, b], targetNames: [c, d]}}",
         "{id: mv_expand, conf: {sourceFields: [a, b]}}",
+        "{id: mv_expand, conf: {sourceFields: [a], rowLimit: 1}}",
+        "{id: mv_expand, conf: {sourceFields: [a], rowLimit: 5.0}}",
         "{id: store, conf: {type: lookup, destination: a, compress: auto}}",
         "{id: sort, conf: {comparisonExpression: 'true', topN: 18, maxEvents: 18}}",
         "{id: sort, conf: {comparisonExpression: 'true', topN: 57}}",

@@ -52,7 +52,9 @@ checked on 2026-12-15 has `info.version: 4.21.0-5bbb9984`, the same build as `te
     names (repeats load); Auto Timestamp needs `defaultTimezone` (any string) when `timestamps` has
     items; DNS Lookup needs a non-empty `dnsLookupFields` or `reverseLookupFields`; Serialize types
     `csv`, `elff` and `clf` need a non-empty `fields`; Local Search Ruleset Runner needs `rulesetId`
-    or `ruleset`; Send must not have `tee: true` (with `tee`, `metrics` runs as `sender`).
+    or `ruleset`; Multi-value Expand `rowLimit`, when set and not null, is a whole number from 1
+    to 9007199254740991 (`Number.MAX_SAFE_INTEGER`); Send must not have `tee: true` (with
+    `tee`, `metrics` runs as `sender`).
   - Lists of the same length (`SAME_LENGTH_AT_RUNTIME`): Multi-value Expand `targetNames`, when
     set, has as many items as `sourceFields`.
   - A number at most another (`AT_MOST_AT_RUNTIME`): Sort `topN` is not more than `maxEvents`
