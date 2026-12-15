@@ -197,6 +197,17 @@ impl Cribl {
         Ok(())
     }
 
+    /// Runs `events` through `pack:<pack_id>` in preview and returns the response body.
+    #[allow(dead_code)] // used by the fuzz suite, which shares this harness
+    pub fn preview(&self, pack_id: &str, events: &[Value]) -> Result<Value, String> {
+        let body = json!({
+            "mode": "pipe", "pipelineId": format!("pack:{pack_id}"), "level": 3,
+            "sampleId": "", "dropped": true, "cpuProfile": false, "memory": 2048,
+            "timeout": 30000, "events": events,
+        });
+        ok_json("preview", self.call("POST", "/preview", Some(&body)))
+    }
+
     fn has_pack(&self, pack_id: &str) -> Result<bool, String> {
         let packs = ok_json("list packs", self.get("/packs"))?;
         let items = packs["items"]

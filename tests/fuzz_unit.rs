@@ -1,9 +1,13 @@
 //! Unit tests for the schema fuzz suite's Docker-free parts.
 
+#[path = "fuzz/batch.rs"]
+mod batch;
 #[path = "fuzz/corpus.rs"]
 mod corpus;
 #[path = "fuzz/gen.rs"]
 mod generator;
+#[path = "fuzz/oracle.rs"]
+mod oracle;
 #[path = "fuzz/rng.rs"]
 mod rng;
 
@@ -277,4 +281,166 @@ fn file_name_is_function_id_and_hash() {
         json!({"id": "parser", "conf": {"x": 1}}),
     );
     assert_ne!(corpus::file_name(&p), corpus::file_name(&other));
+}
+
+fn two_cases() -> Vec<batch::Case> {
+    let s = Schema::load();
+    ["fz_a", "fz_b"]
+        .iter()
+        .map(|_| batch::Case {
+            id: String::new(),
+            function: baseline(&s, s.function_schema("eval"), &mut Rng::new(1)).value,
+        })
+        .collect()
+}
+
+fn yaml_at(tree: &PackTree, path: &str) -> Value {
+    serde_yaml_ng::from_slice(tree.get(path).unwrap_or_else(|| panic!("{path}"))).unwrap()
+}
+
+#[test]
+fn pipeline_pack_routes_each_case_to_its_pipeline() {
+    let tree = batch::pipeline_pack("fz_batch", &two_cases());
+    let routes = yaml_at(&tree, "default/pipelines/route.yml");
+    let routes = routes["routes"].as_array().unwrap();
+    assert_eq!(routes.len(), 3);
+    assert_eq!(
+        routes[0],
+        json!({"id": "fz_target", "name": "fz_target", "pipeline": "fz_target",
+            "filter": "fz_case=='fz_target'", "final": true, "output": "default"})
+    );
+    for n in 0..2 {
+        let name = format!("fz_{n}");
+        assert_eq!(
+            routes[n + 1],
+            json!({"id": name, "name": name, "pipeline": name,
+                "filter": format!("fz_case=='{name}'"), "final": true, "output": "default"})
+        );
+    }
+    let pkg = yaml_at(&tree, "package.json");
+    assert_eq!(pkg["name"], json!("fz_batch"));
+    let target = yaml_at(&tree, "default/pipelines/fz_target/conf.yml");
+    assert_eq!(
+        target["functions"],
+        json!([{"id": "eval", "filter": "true",
+            "conf": {"add": [{"name": "fz_reached", "value": "'fz_target'"}]}}])
+    );
+    let case = yaml_at(&tree, "default/pipelines/fz_1/conf.yml");
+    let fns = case["functions"].as_array().unwrap();
+    assert_eq!(fns.len(), 2);
+    assert_eq!(fns[0], two_cases()[1].function);
+    assert_eq!(
+        fns[1],
+        json!({"id": "eval", "filter": "true",
+            "conf": {"add": [{"name": "fz_reached", "value": "'fz_1'"}]}})
+    );
+}
+
+#[test]
+fn pipeline_pack_passes_the_check_for_valid_cases() {
+    let tree = batch::pipeline_pack("fz_batch", &two_cases());
+    let mut diags = Diagnostics::default();
+    check_tree(&tree, &mut diags);
+    assert!(
+        diags.sorted_lines().is_empty(),
+        "{:?}",
+        diags.sorted_lines()
+    );
+}
+
+#[test]
+fn route_pack_and_valid_route_table_pass_the_check() {
+    let s = Schema::load();
+    for seed in 0..5 {
+        let g = batch::valid_route_table(&s, &mut Rng::new(seed));
+        let routes = g.value["routes"].as_array().unwrap();
+        assert_eq!(routes[0]["filter"], json!("fz_case=='fz_target'"));
+        assert_eq!(routes[1]["filter"], json!("fz_case=='fz_route'"));
+        assert_eq!(routes[1]["pipeline"], json!("fz_target"));
+        let tree = batch::route_pack("fz_routes", &g.value);
+        assert!(tree.get("default/pipelines/fz_target/conf.yml").is_some());
+        let mut diags = Diagnostics::default();
+        check_tree(&tree, &mut diags);
+        assert!(
+            diags.sorted_lines().is_empty(),
+            "{seed}: {:?}",
+            diags.sorted_lines()
+        );
+    }
+}
+
+#[test]
+fn events_put_the_control_first() {
+    let ids = vec!["fz_0".to_string(), "fz_1".to_string()];
+    let events = batch::events(&ids);
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[0]["fz_case"], json!("fz_target"));
+    assert_eq!(
+        events[2],
+        json!({"fz_case": "fz_1", "_raw": "fz", "_time": 1})
+    );
+}
+
+fn error_line(channel: &str, message: &str, detail: Option<&str>) -> String {
+    let mut v = json!({"level": "error", "channel": channel, "message": message});
+    if let Some(d) = detail {
+        v["error"] = json!({"message": d});
+    }
+    v.to_string()
+}
+
+fn body(reached: &[&str], stderr: &[String]) -> Value {
+    let items: Vec<Value> = reached.iter().map(|r| json!({"fz_reached": r})).collect();
+    let mut lines = stderr.to_vec();
+    lines.insert(0, json!({"level": "info", "message": "ok"}).to_string());
+    json!({"items": items, "stderr": lines.join("\n")})
+}
+
+fn ids() -> Vec<String> {
+    vec!["fz_0".to_string(), "fz_1".to_string()]
+}
+
+#[test]
+fn a_failed_function_is_rejected_with_its_reason() {
+    let line = error_line(
+        "pipe:fz_1",
+        "failed to load function",
+        Some("could not find function, id=parser"),
+    );
+    let p = oracle::parse_preview(&body(&["fz_target", "fz_0"], &[line]));
+    let v = oracle::pipeline_verdicts(&p, &ids()).unwrap();
+    assert_eq!(v["fz_0"], oracle::Verdict::Accepted);
+    assert_eq!(
+        v["fz_1"],
+        oracle::Verdict::Rejected(
+            "failed to load function: could not find function, id=parser".into()
+        )
+    );
+}
+
+#[test]
+fn errors_for_other_pipelines_are_ignored() {
+    let line = error_line("pipe:fz_99", "failed to load function", Some("x"));
+    let p = oracle::parse_preview(&body(&["fz_target"], &[line]));
+    let v = oracle::pipeline_verdicts(&p, &ids()).unwrap();
+    assert!(v.values().all(|v| *v == oracle::Verdict::Accepted));
+    assert_eq!(v.len(), 2);
+}
+
+#[test]
+fn missing_control_is_an_infrastructure_error() {
+    let p = oracle::parse_preview(&body(&["fz_0"], &[]));
+    assert!(oracle::pipeline_verdicts(&p, &ids()).is_err());
+}
+
+#[test]
+fn a_route_table_error_rejects_the_route_case() {
+    let line = error_line("pipelineMgr", "bad route", Some("boom"));
+    let p = oracle::parse_preview(&body(&["fz_target"], &[line]));
+    assert_eq!(
+        oracle::route_verdict(&p),
+        oracle::Verdict::Rejected("pipelineMgr: bad route: boom".into())
+    );
+    let clean = oracle::parse_preview(&body(&["fz_target"], &[]));
+    assert_eq!(oracle::route_verdict(&clean), oracle::Verdict::Accepted);
 }
