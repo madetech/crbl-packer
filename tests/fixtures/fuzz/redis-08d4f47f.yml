@@ -1,0 +1,26 @@
+cribl: 4.21.0-5bbb9984
+kind: pipeline
+reason: 'failed to load function: Cannot read properties of undefined (reading ''map'')'
+case:
+  conf:
+    __template_username: '''x'''
+    authType: manual
+    commands:
+    - argsExpr: '1'
+      command: get
+      keyExpr: a
+    - command: get
+      keyExpr: 'true'
+      outField: 'true'
+    credentialsSecret: a
+    deploymentType: cluster
+    masterName: 'true'
+    maxBlockSecs: 77
+    password: '''x'''
+    scaleReads: master
+    tls: false
+    url: '''redis://localhost:6379'''
+    username: '''x'''
+  description: 'true'
+  groupId: 'true'
+  id: redis

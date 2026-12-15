@@ -1,0 +1,8 @@
+cribl: 4.21.0-5bbb9984
+kind: pipeline
+reason: 'failed to load function: Missing headers=["cef_version","device_vendor","device_product","device_version","device_event_class_id","name","severity"]'
+case:
+  conf: {}
+  filter: 'true'
+  groupId: a
+  id: cef

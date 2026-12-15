@@ -1,0 +1,11 @@
+cribl: 4.21.0-5bbb9984
+kind: pipeline
+reason: 'failed to load function: Templates configuration is required and cannot be empty'
+case:
+  conf:
+    parseJson: true
+    targetField: '1'
+    templates: []
+  description: '1'
+  filter: 'true'
+  id: handlebars

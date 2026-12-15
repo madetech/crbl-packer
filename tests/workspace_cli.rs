@@ -989,7 +989,7 @@ fn realias_ws() -> tempfile::TempDir {
     .unwrap();
     fs::write(
         app.join("default/pipelines/main/conf.yml"),
-        "# keep this comment\nfunctions:\n  - id: chain\n    conf:\n      processor: \"@my-leaf/normalize\"\n  - id: lookup\n    conf:\n      file: \"@my-leaf/hosts.csv\"\n  - id: \"@include\"\n    conf:\n      from: my-leaf\n      pipeline: tag\n  - id: eval\n    description: reads my-leaf__env_tag\n    filter: \"C.vars['my-leaf__env_tag'] == 'prod'\"\n    conf:\n      add:\n        - name: e\n          value: \"C.vars['my-leaf__env_tag']\"\n",
+        "# keep this comment\nfunctions:\n  - id: chain\n    conf:\n      processor: \"@my-leaf/normalize\"\n  - id: lookup\n    conf:\n      file: \"@my-leaf/hosts.csv\"\n      inFields: [{eventField: host}]\n  - id: \"@include\"\n    conf:\n      from: my-leaf\n      pipeline: tag\n  - id: eval\n    description: reads my-leaf__env_tag\n    filter: \"C.vars['my-leaf__env_tag'] == 'prod'\"\n    conf:\n      add:\n        - name: e\n          value: \"C.vars['my-leaf__env_tag']\"\n",
     )
     .unwrap();
     t

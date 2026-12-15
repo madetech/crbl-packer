@@ -1,0 +1,11 @@
+cribl: 4.21.0-5bbb9984
+kind: pipeline
+reason: 'failed to load function: invalid store type: 1'
+case:
+  conf:
+    compress: '1'
+    description: '''x'''
+    separator: '1'
+    type: '1'
+  groupId: '''x'''
+  id: store

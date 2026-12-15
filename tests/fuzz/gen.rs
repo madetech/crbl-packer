@@ -85,12 +85,11 @@ pub struct Schema {
 }
 
 impl Schema {
+    /// The definitions the check applies: `schema/cribl.json` with the check's runtime
+    /// overlays, so a baseline is what the check accepts.
     pub fn load() -> Schema {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/schema/cribl.json");
-        let raw = std::fs::read_to_string(path).expect("schema/cribl.json");
-        let v: Value = serde_json::from_str(&raw).expect("schema/cribl.json is JSON");
         Schema {
-            defs: v["$defs"].as_object().expect("$defs").clone(),
+            defs: crbl_packer::schema::defs().clone(),
         }
     }
 
@@ -231,8 +230,9 @@ impl Schema {
     }
 }
 
-/// Adds the keywords of `add` to `out`: `properties` merge key by key (both schemas must hold),
-/// `required` unions, `enum` intersects, `oneOfs` concatenate and anything else is replaced.
+/// Adds the keywords of `add` to `out`: `properties` and `items` merge key by key (both schemas
+/// must hold), `required` unions, `enum` intersects, `oneOfs` concatenate and anything else is
+/// replaced.
 fn merge(out: &mut Map<String, Value>, add: Map<String, Value>) {
     for (k, v) in add {
         let Some(old) = out.get_mut(&k) else {
@@ -248,6 +248,9 @@ fn merge(out: &mut Map<String, Value>, add: Map<String, Value>) {
                     };
                     dst.insert(pk, merged);
                 }
+            }
+            ("items", old @ Value::Object(_), v @ Value::Object(_)) => {
+                *old = json!({"allOf": [old.clone(), v]});
             }
             ("required" | "oneOfs", Value::Array(dst), Value::Array(src)) => {
                 for x in src {
@@ -356,16 +359,40 @@ impl Builder<'_> {
         for k in required {
             out.entry(k).or_insert_with(|| json!("a"));
         }
+        // Lists the check needs to be as long as another (`crbl:sameLength`).
+        for pair in schema
+            .get("crbl:sameLength")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let (Some(list), Some(other)) = (pair[0].as_str(), pair[1].as_str()) else {
+                continue;
+            };
+            let Some(want) = out.get(other).and_then(Value::as_array).map(Vec::len) else {
+                continue;
+            };
+            if let Some(Value::Array(items)) = out.get_mut(list)
+                && let Some(first) = items.first().cloned()
+            {
+                items.resize(want, first);
+            }
+        }
         Value::Object(out)
     }
 
     fn array(&mut self, schema: &Map<String, Value>, pointer: &str, depth: usize) -> Value {
         let min = schema.get("minItems").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let max = schema
+            .get("maxItems")
+            .and_then(Value::as_u64)
+            .map_or(usize::MAX, |n| n as usize);
         let len = if depth < MAX_DEPTH {
             min + self.rng.below(3)
         } else {
             min
-        };
+        }
+        .min(max);
         let items = schema
             .get("items")
             .cloned()

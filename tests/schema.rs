@@ -370,3 +370,195 @@ fn every_schema_pattern_is_applied() {
         );
     }
 }
+
+/// The schema diagnostics of a `main` pipeline whose only function is `function`, a YAML flow
+/// mapping.
+fn function_diags(function: &str) -> Vec<String> {
+    schema_diags(&format!("functions:\n  - {function}\n"), &[])
+        .into_iter()
+        .map(|d| d.message)
+        .collect()
+}
+
+const CEF_HEADERS: &str = "[{name: cef_version, value: '1'}, {name: device_vendor, value: '1'}, \
+    {name: device_product, value: '1'}, {name: device_version, value: '1'}, \
+    {name: device_event_class_id, value: '1'}, {name: name, value: '1'}, \
+    {name: severity, value: '1'}]";
+
+#[test]
+fn what_cribl_fails_to_load_is_reported() {
+    // Cribl 4.21's function loader rejects each of these, although the API schema accepts them.
+    // The comment is Cribl's error.
+    let cases: &[(&str, &str)] = &[
+        // t.fields is not iterable
+        ("{id: flatten, conf: {}}", "missing required key `fields`"),
+        // Cannot read properties of undefined (reading 'forEach')
+        (
+            "{id: lookup, conf: {file: a}}",
+            "missing required key `inFields`",
+        ),
+        // Cannot read properties of undefined (reading 'filter')
+        ("{id: sidlookup, conf: {}}", "missing required key `fields`"),
+        // Code can't be left empty!
+        ("{id: code, conf: {}}", "missing required key `code`"),
+        (
+            "{id: code, conf: {code: ''}}",
+            "conf.code: is shorter than 1",
+        ),
+        // Unsupported OTLP version undefined
+        (
+            "{id: otlp_traces, conf: {}}",
+            "missing required key `otlpVersion`",
+        ),
+        // missing required parameter: regex
+        (
+            "{id: regex_filter, conf: {}}",
+            "missing required key `regex`",
+        ),
+        // Templates configuration is required and cannot be empty
+        (
+            "{id: handlebars, conf: {templates: []}}",
+            "conf.templates: has 0 items, fewer than 1",
+        ),
+        // invalid store type: a
+        (
+            "{id: store, conf: {type: a, destination: a}}",
+            "\"a\" is not one of: \"lookup\"",
+        ),
+        // destination required for store type lookup
+        (
+            "{id: store, conf: {type: lookup}}",
+            "missing required key `destination`",
+        ),
+        // sendUrlTemplate field is required
+        (
+            "{id: send, conf: {searchId: a, mode: metrics}}",
+            "missing required key `sendUrlTemplate`",
+        ),
+        // sender mode: Cannot read properties of undefined (reading 'createDestination')
+        (
+            "{id: send, conf: {searchId: a, sendUrlTemplate: a}}",
+            "missing required key `mode`",
+        ),
+        (
+            "{id: send, conf: {searchId: a, sendUrlTemplate: a, mode: sender}}",
+            "\"sender\" is not one of: \"metrics\"",
+        ),
+        // Ruleset type and ID (or full ruleset) are required
+        (
+            "{id: local_search_ruleset_runner, conf: {rulesetId: a}}",
+            "missing required key `rulesetType`",
+        ),
+        (
+            "{id: local_search_ruleset_runner, conf: {rulesetType: datatype}}",
+            "needs `rulesetId` or `ruleset`",
+        ),
+        // stageId field is required
+        (
+            "{id: join, conf: {fieldConditions: [{leftFieldName: a, rightFieldName: a}]}}",
+            "missing required key `stageId`",
+        ),
+        // Cannot read properties of undefined (reading 'getRepo'), whatever the conf
+        (
+            "{id: join, conf: {stageId: a, searchJobId: a, \
+             fieldConditions: [{leftFieldName: a, rightFieldName: a}]}}",
+            "function `join` runs only in Cribl Search",
+        ),
+        (
+            "{id: union, conf: {searchJobId: a, stageIds: [a]}}",
+            "function `union` runs only in Cribl Search",
+        ),
+        // window is not defined; multiple window function declarations with same name: prev
+        (
+            "{id: window, conf: {eventWindowId: 1, registeredFunctions: [prev]}}",
+            "function `window` runs only in Cribl Search",
+        ),
+        // Missing headers=["cef_version",...]
+        ("{id: cef, conf: {}}", "missing required key `header`"),
+        (
+            "{id: cef, conf: {header: [{value: '1'}]}}",
+            "conf.header: has 1 items, fewer than 7",
+        ),
+        // Invalid headers=a
+        (
+            "{id: cef, conf: {header: [{name: a, value: '1'}, {name: name, value: '1'}, \
+             {name: name, value: '1'}, {name: name, value: '1'}, {name: name, value: '1'}, \
+             {name: name, value: '1'}, {name: name, value: '1'}]}}",
+            "conf.header[0].name: \"a\" is not one of",
+        ),
+        // Cannot read properties of undefined (reading 'offsets')
+        (
+            "{id: auto_timestamp, conf: {timestamps: [{regex: a, strptime: a}]}}",
+            "needs `defaultTimezone` when `timestamps` has items",
+        ),
+        // Invalid arguments - Must specify at least 1 field to lookup!
+        (
+            "{id: dns_lookup, conf: {reverseLookupFields: []}}",
+            "needs a non-empty `dnsLookupFields` or `reverseLookupFields`",
+        ),
+        // 'Fields to serialize' is required when an order dependent serialization type is
+        // specified.
+        (
+            "{id: serialize, conf: {type: elff}}",
+            "type csv, elff or clf needs a non-empty `fields`",
+        ),
+        // Cannot read properties of undefined (reading 'map')
+        (
+            "{id: redis, conf: {commands: [{command: get, keyExpr: a}], deploymentType: cluster}}",
+            "missing required key `rootNodes`",
+        ),
+        (
+            "{id: redis, conf: {commands: [{command: get, keyExpr: a}], \
+             deploymentType: sentinel, masterName: a}}",
+            "missing required key `rootNodes`",
+        ),
+        // targetNames configuration isn't matching the number of sourceFields entries
+        (
+            "{id: mv_expand, conf: {sourceFields: [a, b, c], targetNames: [a]}}",
+            "`targetNames` has 1 items but `sourceFields` has 3",
+        ),
+    ];
+    for (function, want) in cases {
+        let d = function_diags(function);
+        assert!(
+            d.iter().any(|m| m.contains(want)),
+            "{function}: want {want:?}, got {d:?}"
+        );
+    }
+}
+
+#[test]
+fn what_cribl_loads_passes() {
+    // Cribl 4.21 loaded each of these in preview.
+    let cef = format!("{{id: cef, conf: {{header: {CEF_HEADERS}}}}}");
+    let cases: &[&str] = &[
+        "{id: flatten, conf: {fields: []}}",
+        "{id: lookup, conf: {file: a, inFields: [{eventField: a}]}}",
+        "{id: sidlookup, conf: {fields: []}}",
+        "{id: code, conf: {code: '1'}}",
+        "{id: otlp_traces, conf: {otlpVersion: 0.10.0}}",
+        "{id: regex_filter, conf: {regex: /a/}}",
+        "{id: handlebars, conf: {templates: [{id: a, content: a, type: a}]}}",
+        "{id: store, conf: {type: lookup, destination: a}}",
+        "{id: send, conf: {searchId: a, sendUrlTemplate: a, mode: metrics}}",
+        "{id: local_search_ruleset_runner, conf: {rulesetType: datatype, rulesetId: a}}",
+        "{id: local_search_ruleset_runner, conf: {rulesetType: datatype, ruleset: {}}}",
+        &cef,
+        "{id: auto_timestamp, conf: {}}",
+        "{id: auto_timestamp, conf: {timestamps: []}}",
+        "{id: auto_timestamp, conf: {timestamps: [{regex: a, strptime: a}], defaultTimezone: a}}",
+        "{id: dns_lookup, conf: {dnsLookupFields: [{}]}}",
+        "{id: dns_lookup, conf: {reverseLookupFields: [{inFieldName: a}]}}",
+        "{id: serialize, conf: {type: csv, fields: [a]}}",
+        "{id: serialize, conf: {type: json}}",
+        "{id: mv_expand, conf: {sourceFields: [a, b], targetNames: [c, d]}}",
+        "{id: mv_expand, conf: {sourceFields: [a, b]}}",
+        "{id: redis, conf: {commands: [{command: get, keyExpr: a}], deploymentType: cluster, \
+         rootNodes: [{host: a, port: 1}]}}",
+        "{id: redis, conf: {commands: [{command: get, keyExpr: a}], deploymentType: sentinel, \
+         masterName: a, rootNodes: [{host: a, port: 1}]}}",
+    ];
+    for function in cases {
+        assert_eq!(function_diags(function), Vec::<String>::new(), "{function}");
+    }
+}

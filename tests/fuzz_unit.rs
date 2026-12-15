@@ -12,7 +12,7 @@ mod oracle;
 mod rng;
 
 use crbl_packer::diag::Diagnostics;
-use crbl_packer::schema::{check_tree, pattern_matches};
+use crbl_packer::schema::{SEARCH_ONLY_FUNCTIONS, check_tree, pattern_matches};
 use crbl_packer::tree::PackTree;
 use generator::{KNOWN_GOOD_STRINGS, Mutation, PATTERN_VALUES, Schema, Site, baseline, mutate};
 use rng::Rng;
@@ -56,15 +56,25 @@ fn every_function_type_is_known() {
     }
 }
 
+/// Whether Cribl Stream cannot load function `id` at all, so the check always warns on it.
+fn search_only(id: &str) -> bool {
+    SEARCH_ONLY_FUNCTIONS.iter().any(|(f, _)| *f == id)
+}
+
 #[test]
 fn baselines_pass_the_check_for_every_function_type() {
     let s = Schema::load();
     for id in s.function_ids() {
-        for seed in 0..5 {
+        for seed in 0..20 {
             let g = baseline(&s, s.function_schema(&id), &mut Rng::new(seed));
             assert_eq!(g.value["id"], json!(id));
             let diags = diags_for(&g.value);
-            assert!(diags.is_empty(), "{id} seed {seed}: {diags:?}\n{}", g.value);
+            if search_only(&id) {
+                assert_eq!(diags.len(), 1, "{id} seed {seed}: {diags:?}\n{}", g.value);
+                assert!(diags[0].contains("runs only in Cribl Search"), "{diags:?}");
+            } else {
+                assert!(diags.is_empty(), "{id} seed {seed}: {diags:?}\n{}", g.value);
+            }
         }
     }
 }

@@ -1,0 +1,15 @@
+cribl: 4.21.0-5bbb9984
+kind: pipeline
+reason: 'failed to load function: stageId field is required'
+case:
+  conf:
+    fieldConditions:
+    - leftFieldName: a
+      rightFieldName: 'true'
+    - leftFieldName: '1'
+      rightFieldName: '1'
+    - leftFieldName: 'true'
+      rightFieldName: '1'
+  description: '1'
+  groupId: '1'
+  id: join

@@ -1,0 +1,10 @@
+cribl: 4.21.0-5bbb9984
+kind: pipeline
+reason: 'failed to load function: sendUrlTemplate field is required'
+case:
+  conf:
+    searchId: '''x'''
+    tee: true
+  description: 'true'
+  filter: '''x'''
+  id: send

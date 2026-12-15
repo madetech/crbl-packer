@@ -7,8 +7,12 @@
 //!
 //! The validator covers the keywords the extracted schemas use: `$ref`, `type`, `properties`,
 //! `required`, `additionalProperties`, `items`, `enum`, `allOf`, `anyOf`, `oneOf`, `minimum`,
-//! `maximum`, `minLength`, `maxLength`, `minItems` and `pattern`. Other keywords are ignored.
-//! `oneOf` is treated as "at least one", so overlapping branches never cause a false warning.
+//! `maximum`, `minLength`, `maxLength`, `minItems`, `maxItems` and `pattern`. Other keywords are
+//! ignored. `oneOf` is treated as "at least one", so overlapping branches never cause a false
+//! warning.
+//!
+//! The API schema is looser than Cribl's function loader. Overlays (`*_AT_RUNTIME`,
+//! `SEARCH_ONLY_FUNCTIONS`) add what the loader was seen to need on Cribl 4.21.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock};
@@ -43,6 +47,7 @@ pub const KEYWORDS: &[&str] = &[
     "minLength",
     "maxLength",
     "minItems",
+    "maxItems",
     "pattern",
 ];
 type PatternFn = fn(&str) -> bool;
@@ -63,6 +68,134 @@ const HAND_CODED_PATTERNS: &[(&str, PatternFn)] = &[
 /// `name: ""`, `final: true` and routes events (docs/cribl-format-notes.md section 0).
 const DEFAULTED_ON_LOAD: &[(&str, &str)] = &[("RouteConf", "name"), ("RouteConf", "final")];
 
+// The overlays below encode what Cribl's function loader needs beyond the API schema: a pack
+// function that breaks one of them loads in no pipeline. Each was observed on 4.21.0 by the
+// schema fuzz suite or a preview probe (docs/cribl-format-notes.md section 0); each comment
+// quotes Cribl's load error. Definitions and keys are checked to exist when the schema loads.
+
+/// Keys the function loader needs, although the API schema leaves them optional: (definition,
+/// key).
+const REQUIRED_AT_RUNTIME: &[(&str, &str)] = &[
+    // "t.fields is not iterable"
+    ("FunctionConfSchemaFlatten", "fields"),
+    // "Cannot read properties of undefined (reading 'forEach')"
+    ("FunctionConfSchemaLookup", "inFields"),
+    // "Cannot read properties of undefined (reading 'filter')"
+    ("FunctionConfSchemaSidlookup", "fields"),
+    // "Code can't be left empty!"
+    ("FunctionConfSchemaCode", "code"),
+    // "Unsupported OTLP version undefined"
+    ("FunctionConfSchemaOtlpTraces", "otlpVersion"),
+    // "missing required parameter: regex"
+    ("FunctionConfSchemaRegexFilter", "regex"),
+    // "destination required for store type lookup"
+    ("FunctionConfSchemaStore", "destination"),
+    // "sendUrlTemplate field is required"
+    ("FunctionConfSchemaSend", "sendUrlTemplate"),
+    // Without `mode`, Send runs as `sender`; see ALLOWED_AT_RUNTIME.
+    ("FunctionConfSchemaSend", "mode"),
+    // "stageId field is required"
+    ("FunctionConfSchemaJoin", "stageId"),
+    // "Ruleset type and ID (or full ruleset) are required"
+    ("FunctionConfSchemaLocalSearchRulesetRunner", "rulesetType"),
+    // "Missing headers=[\"cef_version\",...]"
+    ("FunctionConfSchemaCef", "header"),
+    // Redis cluster and sentinel: "Cannot read properties of undefined (reading 'map')"
+    ("RedisDeploymentTypeCluster", "rootNodes"),
+    ("RedisDeploymentTypeSentinel", "rootNodes"),
+];
+
+/// Lists and strings the function loader refuses when empty: (definition, key).
+const NON_EMPTY_AT_RUNTIME: &[(&str, &str)] = &[
+    // "Code can't be left empty!"
+    ("FunctionConfSchemaCode", "code"),
+    // "Templates configuration is required and cannot be empty"
+    ("FunctionConfSchemaHandlebars", "templates"),
+];
+
+/// The only values the function loader takes for a key the API schema leaves open or wider:
+/// (definition, key, values).
+const ALLOWED_AT_RUNTIME: &[(&str, &str, &[&str])] = &[
+    // "invalid store type: a"
+    ("FunctionConfSchemaStore", "type", &["lookup"]),
+    // `sender` mode: "Cannot read properties of undefined (reading 'createDestination')". Its
+    // destination is a Cribl Search job, which Cribl Stream does not have.
+    ("FunctionConfSchemaSend", "mode", &["metrics"]),
+];
+
+/// Rules that tie keys together: (definition, message, JSON Schema the definition must also
+/// match). When the rule fails, the message is the warning.
+const RULES_AT_RUNTIME: &[(&str, &str, &str)] = &[
+    // "Missing headers=[...]" unless there are exactly seven, "Invalid headers=a" for another name.
+    (
+        "FunctionConfSchemaCef",
+        "",
+        r#"{"properties": {"header": {"minItems": 7, "maxItems": 7, "items": {
+            "required": ["name"],
+            "properties": {"name": {"enum": ["cef_version", "device_vendor", "device_product",
+                "device_version", "device_event_class_id", "name", "severity"]}}}}}}"#,
+    ),
+    // "Cannot read properties of undefined (reading 'offsets')"
+    (
+        "FunctionConfSchemaAutoTimestamp",
+        "needs `defaultTimezone` when `timestamps` has items",
+        r#"{"anyOf": [{"required": ["defaultTimezone"]},
+            {"properties": {"timestamps": {"maxItems": 0}}}]}"#,
+    ),
+    // "Invalid arguments - Must specify at least 1 field to lookup!"
+    (
+        "FunctionConfSchemaDnsLookup",
+        "needs a non-empty `dnsLookupFields` or `reverseLookupFields`",
+        r#"{"anyOf": [
+            {"required": ["dnsLookupFields"], "properties": {"dnsLookupFields": {"minItems": 1}}},
+            {"required": ["reverseLookupFields"],
+             "properties": {"reverseLookupFields": {"minItems": 1}}}]}"#,
+    ),
+    // "'Fields to serialize' is required when an order dependent serialization type is
+    // specified."
+    (
+        "FunctionConfSchemaSerialize",
+        "type csv, elff or clf needs a non-empty `fields`",
+        r#"{"anyOf": [{"properties": {"type": {"enum": ["kvp", "json", "delim"]}}},
+            {"required": ["fields"], "properties": {"fields": {"minItems": 1}}}]}"#,
+    ),
+    // "Ruleset type and ID (or full ruleset) are required"
+    (
+        "FunctionConfSchemaLocalSearchRulesetRunner",
+        "needs `rulesetId` or `ruleset`",
+        r#"{"anyOf": [{"required": ["rulesetId"]}, {"required": ["ruleset"]}]}"#,
+    ),
+];
+
+/// Two lists of a definition that must have the same number of items: (definition, list, the
+/// list it must match).
+const SAME_LENGTH_AT_RUNTIME: &[(&str, &str, &str)] = &[
+    // "targetNames configuration isn't matching the number of sourceFields entries"
+    ("FunctionConfSchemaMvExpand", "targetNames", "sourceFields"),
+];
+
+/// Cribl Search operators that Cribl Stream fails to load whatever their conf: (function id,
+/// the load error).
+pub const SEARCH_ONLY_FUNCTIONS: &[(&str, &str)] = &[
+    (
+        "join",
+        "Cannot read properties of undefined (reading 'getRepo')",
+    ),
+    (
+        "union",
+        "Cannot read properties of undefined (reading 'getRepo')",
+    ),
+    (
+        "window",
+        "window is not defined; for a known window function: multiple window function \
+         declarations with same name",
+    ),
+];
+
+/// Keywords the overlays add, which `schema/cribl.json` never has.
+const RULE_MESSAGE: &str = "crbl:message";
+const SAME_LENGTH: &str = "crbl:sameLength";
+
 struct Schema {
     version: String,
     defs: Map<String, Value>,
@@ -79,11 +212,73 @@ fn schema() -> &'static Schema {
                 req.retain(|k| k != key);
             }
         }
+        overlay_runtime(&mut defs);
         Schema {
             version: v["version"].as_str().expect("version").to_string(),
             defs,
         }
     })
+}
+
+/// Adds what the function loader needs to the API schema's definitions (the `*_AT_RUNTIME`
+/// overlays). Panics if an overlay names a definition or key the schema does not have, so a
+/// re-extracted schema cannot quietly drop one.
+fn overlay_runtime(defs: &mut Map<String, Value>) {
+    fn def<'a>(defs: &'a mut Map<String, Value>, name: &str) -> &'a mut Map<String, Value> {
+        defs.get_mut(name)
+            .and_then(Value::as_object_mut)
+            .unwrap_or_else(|| panic!("runtime overlay: no definition {name}"))
+    }
+    fn prop<'a>(defs: &'a mut Map<String, Value>, name: &str, key: &str) -> &'a mut Value {
+        def(defs, name)
+            .get_mut("properties")
+            .and_then(|p| p.get_mut(key))
+            .unwrap_or_else(|| panic!("runtime overlay: no property {name}.{key}"))
+    }
+    fn push(d: &mut Map<String, Value>, keyword: &str, item: Value) {
+        if let Value::Array(a) = d.entry(keyword).or_insert_with(|| Value::Array(Vec::new())) {
+            a.push(item);
+        }
+    }
+    for (name, key) in REQUIRED_AT_RUNTIME {
+        prop(defs, name, key);
+        push(def(defs, name), "required", Value::from(*key));
+    }
+    for (name, key) in NON_EMPTY_AT_RUNTIME {
+        let p = prop(defs, name, key);
+        let keyword = if p["type"] == "array" {
+            "minItems"
+        } else {
+            "minLength"
+        };
+        p[keyword] = Value::from(1);
+    }
+    for (name, key, values) in ALLOWED_AT_RUNTIME {
+        prop(defs, name, key)["enum"] = Value::from(values.to_vec());
+    }
+    for (name, message, rule) in RULES_AT_RUNTIME {
+        let mut rule: Value = serde_json::from_str(rule)
+            .unwrap_or_else(|e| panic!("runtime overlay: rule for {name}: {e}"));
+        if !message.is_empty() {
+            rule[RULE_MESSAGE] = Value::from(*message);
+        }
+        push(def(defs, name), "allOf", rule);
+    }
+    for (name, list, other) in SAME_LENGTH_AT_RUNTIME {
+        prop(defs, name, list);
+        prop(defs, name, other);
+        push(
+            def(defs, name),
+            SAME_LENGTH,
+            Value::from(vec![*list, *other]),
+        );
+    }
+}
+
+/// The schema definitions the check applies: `schema/cribl.json` with the overlays of this
+/// module. Test generators use it to build what the check accepts.
+pub fn defs() -> &'static Map<String, Value> {
+    &schema().defs
 }
 
 /// The Cribl build the embedded schema comes from, e.g. `4.21.0-5bbb9984`.
@@ -193,6 +388,20 @@ impl Validator<'_> {
 
     fn check(&mut self, v: &Value, s: &Value, at: &mut Vec<String>) {
         let Some(s) = s.as_object() else { return };
+        if let Some(message) = s.get(RULE_MESSAGE).and_then(Value::as_str) {
+            // A runtime rule: one warning in its own words, not the problems of its parts.
+            let mut sub = Validator {
+                custom: self.custom,
+                problems: Vec::new(),
+            };
+            let mut inner = s.clone();
+            inner.remove(RULE_MESSAGE);
+            sub.check(v, &Value::Object(inner), at);
+            if !sub.problems.is_empty() {
+                self.report(at, message.to_string());
+            }
+            return;
+        }
         if let Some(r) = s.get("$ref").and_then(Value::as_str) {
             let target = resolve(r);
             self.check(v, target, at);
@@ -259,6 +468,25 @@ impl Validator<'_> {
                 self.report(at, format!("missing required key `{k}`"));
             }
         }
+        for pair in s
+            .get(SAME_LENGTH)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let len = |i: usize| {
+                let key = pair.get(i)?.as_str()?;
+                Some((key, m.get(key)?.as_array()?.len()))
+            };
+            if let (Some((list, n)), Some((other, want))) = (len(0), len(1))
+                && n != want
+            {
+                self.report(
+                    at,
+                    format!("`{list}` has {n} items but `{other}` has {want}; they must match"),
+                );
+            }
+        }
         for (k, val) in m {
             at.push(format!(".{k}"));
             match props.and_then(|p| p.get(k)) {
@@ -282,6 +510,11 @@ impl Validator<'_> {
             && (items.len() as u64) < n
         {
             self.report(at, format!("has {} items, fewer than {n}", items.len()));
+        }
+        if let Some(n) = s.get("maxItems").and_then(Value::as_u64)
+            && (items.len() as u64) > n
+        {
+            self.report(at, format!("has {} items, more than {n}", items.len()));
         }
         if let Some(item_schema) = s.get("items") {
             for (i, item) in items.iter().enumerate() {
@@ -341,6 +574,17 @@ impl Validator<'_> {
         {
             if key == FUNCTION_ID && tag.as_str().is_some_and(|id| self.custom.contains(id)) {
                 return; // a function this pack defines itself
+            }
+            if key == FUNCTION_ID
+                && let Some(id) = tag.as_str()
+                && SEARCH_ONLY_FUNCTIONS.iter().any(|(f, _)| *f == id)
+            {
+                self.report(
+                    at,
+                    format!(
+                        "function `{id}` runs only in Cribl Search; Cribl Stream cannot load it"
+                    ),
+                );
             }
             let chosen: Vec<&Value> = branches
                 .iter()

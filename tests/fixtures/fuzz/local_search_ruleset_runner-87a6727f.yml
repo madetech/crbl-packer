@@ -1,0 +1,9 @@
+cribl: 4.21.0-5bbb9984
+kind: pipeline
+reason: 'failed to load function: Ruleset type and ID (or full ruleset) are required'
+case:
+  conf:
+    markAndIncludeDroppedEvents: true
+    rulesetId: a
+  filter: 'true'
+  id: local_search_ruleset_runner

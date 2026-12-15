@@ -1,0 +1,14 @@
+cribl: 4.21.0-5bbb9984
+kind: pipeline
+reason: 'failed to load function: targetNames configuration isn''t matching the number of sourceFields entries'
+case:
+  conf:
+    sourceFields:
+    - 'true'
+    - '1'
+    - a
+    targetNames:
+    - a
+    - a
+  filter: '1'
+  id: mv_expand

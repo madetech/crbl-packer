@@ -1,0 +1,11 @@
+cribl: 4.21.0-5bbb9984
+kind: pipeline
+reason: 'failed to load function: window is not defined'
+case:
+  conf:
+    eventWindowId: 32
+    headEventCount: 89
+    registeredFunctions:
+    - '''x'''
+    - a
+  id: window

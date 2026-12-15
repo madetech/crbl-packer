@@ -1,0 +1,11 @@
+cribl: 4.21.0-5bbb9984
+kind: pipeline
+reason: 'failed to load function: ''Fields to serialize'' is required when an order dependent serialization type is specified.'
+case:
+  conf:
+    dstField: a
+    keyValueDelimiter: '''x'''
+    type: clf
+  description: '''x'''
+  filter: a
+  id: serialize

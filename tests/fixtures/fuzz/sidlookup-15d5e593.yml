@@ -1,0 +1,8 @@
+cribl: 4.21.0-5bbb9984
+kind: pipeline
+reason: 'failed to load function: Cannot read properties of undefined (reading ''filter'')'
+case:
+  conf: {}
+  description: 'true'
+  filter: 'true'
+  id: sidlookup

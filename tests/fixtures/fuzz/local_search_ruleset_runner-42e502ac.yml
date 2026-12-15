@@ -1,0 +1,8 @@
+cribl: 4.21.0-5bbb9984
+kind: pipeline
+reason: 'failed to load function: Ruleset type and ID (or full ruleset) are required'
+case:
+  conf:
+    rulesetType: dataset
+  groupId: '1'
+  id: local_search_ruleset_runner

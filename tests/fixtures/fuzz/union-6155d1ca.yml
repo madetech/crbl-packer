@@ -1,0 +1,14 @@
+cribl: 4.21.0-5bbb9984
+kind: pipeline
+reason: 'failed to load function: Cannot read properties of undefined (reading ''getRepo'')'
+case:
+  conf:
+    searchJobId: a
+    stageIds:
+    - a
+    - 'true'
+    - 'true'
+  description: 'true'
+  filter: '''x'''
+  groupId: 'true'
+  id: union

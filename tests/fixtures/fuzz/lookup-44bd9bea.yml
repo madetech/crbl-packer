@@ -1,0 +1,14 @@
+cribl: 4.21.0-5bbb9984
+kind: pipeline
+reason: 'failed to load function: Cannot read properties of undefined (reading ''forEach'')'
+case:
+  conf:
+    addToEvent: true
+    dbLookup: true
+    file: 'true'
+    ignoreCase: false
+    matchMode: cidr
+    matchType: first
+  description: '1'
+  filter: '''x'''
+  id: lookup

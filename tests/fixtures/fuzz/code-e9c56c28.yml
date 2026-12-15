@@ -1,0 +1,12 @@
+cribl: 4.21.0-5bbb9984
+kind: pipeline
+reason: 'failed to load function: Code can''t be left empty!'
+case:
+  conf:
+    activeLogSampleRate: 84
+    maxNumOfIterations: 24
+    useUniqueLogChannel: true
+  description: '''x'''
+  filter: '1'
+  groupId: 'true'
+  id: code

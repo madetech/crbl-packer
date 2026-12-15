@@ -1,0 +1,10 @@
+cribl: 4.21.0-5bbb9984
+kind: pipeline
+reason: 'failed to load function: Unsupported OTLP version undefined'
+case:
+  conf:
+    batchOTLPTraces: false
+    dropNonTraceEvents: false
+    metadataCardinalityLimit: 81
+    sendBatchSize: 82
+  id: otlp_traces
