@@ -18,8 +18,55 @@ const UNKNOWN_ID: &str = "fz_unknown_function";
 const OUTSIDE_ENUM: &str = "fz_outside_enum";
 
 /// Strings the generator uses instead of the pool for fields that name something in the pack, or
-/// hold a small language (function id, JSON pointer into the function, value).
-pub const KNOWN_GOOD_STRINGS: &[(&str, &str, &str)] = &[("chain", "/conf/processor", "fz_target")];
+/// hold a small language (function id, JSON pointer into the function, value). A `*` segment in
+/// the pointer matches any array index. Each value was seen to load in Cribl 4.21.
+pub const KNOWN_GOOD_STRINGS: &[(&str, &str, &str)] = &[
+    ("chain", "/conf/processor", "fz_target"),
+    // Aggregation expressions; `a` gives "Cannot set properties of undefined (setting
+    // 'metricsMode')", `1` gives "Line 1: Unexpected number".
+    ("aggregation", "/conf/aggregations/*", "count()"),
+    ("aggregate_metrics", "/conf/aggregations/*/agg", "count()"),
+    // The metric name is `prefix` + the aggregate's name, read as a field path: "Failed to build
+    // property accessor, path=\"'x'count\"".
+    ("aggregate_metrics", "/conf/prefix", "a"),
+    // Eventstats needs a name: "failed to extract name out of aggregation expression".
+    ("eventstats", "/conf/aggregations/*", "count().as(c)"),
+    // Relative times: "Invalid relative time expression".
+    ("event_breaker", "/conf/timestampEarliest", "-1h"),
+    ("event_breaker", "/conf/timestampLatest", "+1h"),
+    // Regexes in `/.../` form: "Invalid regular expression: a: Unexpected character 'a'".
+    ("regex_extract", "/conf/regex", "/a/"),
+    ("regex_extract", "/conf/regexList/*/regex", "/a/"),
+    // A Redis command name: "unsupported redis operation=1".
+    ("redis", "/conf/commands/*/command", "get"),
+    // A JS expression that gives a Redis URL: "Redis URL must be in the correct format".
+    ("redis", "/conf/url", "'redis://localhost:6379'"),
+    // A ruleset of Cribl's built-in library (`sds-rulesets.yml`): "Invalid ruleset reference: a".
+    (
+        "sensitive_data_scanner",
+        "/conf/rules/*/rulesetId",
+        "Default",
+    ),
+];
+
+/// The `KNOWN_GOOD_STRINGS` value for `pointer` in function `function`, if there is one.
+pub fn known_good(function: &str, pointer: &str) -> Option<&'static str> {
+    let matches = |pattern: &str| {
+        let (mut p, mut q) = (pattern.split('/'), pointer.split('/'));
+        loop {
+            match (p.next(), q.next()) {
+                (None, None) => return true,
+                (Some("*"), Some(seg)) if seg.parse::<usize>().is_ok() => {}
+                (Some(a), Some(b)) if a == b => {}
+                _ => return false,
+            }
+        }
+    };
+    KNOWN_GOOD_STRINGS
+        .iter()
+        .find(|(f, p, _)| *f == function && matches(p))
+        .map(|(_, _, v)| *v)
+}
 
 /// One row per distinct `pattern` in `schema/cribl.json`: a string it accepts and one it rejects.
 pub const PATTERN_VALUES: &[(&str, &str, &str)] = &[
@@ -344,10 +391,7 @@ impl Builder<'_> {
     }
 
     fn string(&mut self, schema: &Map<String, Value>, pointer: &str) -> Value {
-        let known = KNOWN_GOOD_STRINGS
-            .iter()
-            .find(|(f, p, _)| Some(*f) == self.function_id.as_deref() && *p == pointer);
-        if let Some((_, _, v)) = known {
+        if let Some(v) = known_good(self.function_id.as_deref().unwrap_or_default(), pointer) {
             return json!(v);
         }
         if let Some(p) = schema.get("pattern").and_then(Value::as_str) {
@@ -456,10 +500,17 @@ fn allows_null(schema: &Value) -> bool {
 /// never touched, so it stays valid JavaScript.
 pub fn mutate(g: &Generated, m: Mutation, rng: &mut Rng) -> Option<(Value, String)> {
     let route = !is_function(g);
+    let function = g.value["id"].as_str().unwrap_or_default();
     let sites: Vec<&Site> = g
         .sites
         .iter()
         .filter(|s| !(route && s.pointer == "/filter"))
+        .collect();
+    // Only `OutsideEnum` and `BreakPattern` edit string text; they leave known-good text alone.
+    let text_sites: Vec<&Site> = sites
+        .iter()
+        .copied()
+        .filter(|s| route || known_good(function, &s.pointer).is_none())
         .collect();
     let mut v = g.value.clone();
     let at = |s: &Site| g.value.pointer(&s.pointer);
@@ -538,7 +589,7 @@ pub fn mutate(g: &Generated, m: Mutation, rng: &mut Rng) -> Option<(Value, Strin
             Some((v, format!("set {} to null", dotted(&s.pointer))))
         }
         Mutation::OutsideEnum => {
-            let options: Vec<&&Site> = sites
+            let options: Vec<&&Site> = text_sites
                 .iter()
                 .filter(|s| {
                     s.pointer != "/id"
@@ -571,7 +622,7 @@ pub fn mutate(g: &Generated, m: Mutation, rng: &mut Rng) -> Option<(Value, Strin
             Some((v, format!("set {} beyond its {key}", dotted(&s.pointer))))
         }
         Mutation::BreakPattern => {
-            let options: Vec<(&&Site, &str)> = sites
+            let options: Vec<(&&Site, &str)> = text_sites
                 .iter()
                 .filter(|s| at(s).is_some_and(Value::is_string))
                 .filter_map(|s| Some((s, s.schema["pattern"].as_str()?)))

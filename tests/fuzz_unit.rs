@@ -110,9 +110,7 @@ fn generated_strings_come_from_the_pool() {
             strings(&g.value, "", &mut found);
             for (pointer, text) in found {
                 let schema = &site(&g.sites, &pointer).schema;
-                let known = KNOWN_GOOD_STRINGS
-                    .iter()
-                    .any(|(f, p, _)| *f == id && *p == pointer);
+                let known = generator::known_good(&id, &pointer).is_some();
                 if schema.get("enum").is_some() || schema.get("pattern").is_some() || known {
                     continue;
                 }
@@ -125,6 +123,69 @@ fn generated_strings_come_from_the_pool() {
         }
     }
     assert!(checked > 100, "{checked}");
+}
+
+#[test]
+fn known_good_strings_match_any_array_index_for_a_star() {
+    assert_eq!(
+        generator::known_good("aggregation", "/conf/aggregations/2"),
+        Some("count()")
+    );
+    assert_eq!(
+        generator::known_good("chain", "/conf/processor"),
+        Some("fz_target")
+    );
+    assert_eq!(
+        generator::known_good("aggregation", "/conf/aggregations/x"),
+        None
+    );
+    assert_eq!(
+        generator::known_good("aggregation", "/conf/aggregations"),
+        None
+    );
+    assert_eq!(generator::known_good("eval", "/conf/aggregations/0"), None);
+}
+
+#[test]
+fn every_known_good_string_is_generated_somewhere() {
+    let s = Schema::load();
+    for (id, pattern, value) in KNOWN_GOOD_STRINGS {
+        let found = (0..50).any(|seed| {
+            let g = baseline(&s, s.function_schema(id), &mut Rng::new(seed));
+            let mut found = Vec::new();
+            strings(&g.value, "", &mut found);
+            found.iter().any(|(pointer, text)| {
+                text == value && generator::known_good(id, pointer) == Some(*value)
+            })
+        });
+        assert!(found, "{id} {pattern} is never generated");
+    }
+}
+
+#[test]
+fn mutations_never_edit_known_good_text() {
+    let s = Schema::load();
+    for (id, _, _) in KNOWN_GOOD_STRINGS {
+        for seed in 0..30 {
+            let g = baseline(&s, s.function_schema(id), &mut Rng::new(seed));
+            let mut before = Vec::new();
+            strings(&g.value, "", &mut before);
+            for m in [Mutation::OutsideEnum, Mutation::BreakPattern] {
+                let Some((v, what)) = mutate(&g, m, &mut Rng::new(seed)) else {
+                    continue;
+                };
+                for (pointer, text) in &before {
+                    if generator::known_good(id, pointer).is_some() {
+                        assert_eq!(
+                            v.pointer(pointer).and_then(Value::as_str),
+                            Some(text.as_str()),
+                            "{id} seed {seed}: {what}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]
