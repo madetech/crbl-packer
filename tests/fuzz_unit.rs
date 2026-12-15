@@ -1,5 +1,7 @@
 //! Unit tests for the schema fuzz suite's Docker-free parts.
 
+#[path = "fuzz/corpus.rs"]
+mod corpus;
 #[path = "fuzz/gen.rs"]
 mod generator;
 #[path = "fuzz/rng.rs"]
@@ -223,4 +225,56 @@ fn pattern_table_covers_every_schema_pattern() {
             "{p} invalid {invalid:?}"
         );
     }
+}
+
+fn sample(kind: corpus::Kind, case: Value) -> corpus::CorpusCase {
+    corpus::CorpusCase {
+        cribl: "4.21.0-test".into(),
+        kind,
+        reason: "because".into(),
+        case,
+    }
+}
+
+#[test]
+fn corpus_round_trips() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = sample(corpus::Kind::Pipeline, json!({"id": "parser", "conf": {}}));
+    let b = sample(corpus::Kind::Routes, json!({"id": "default", "routes": []}));
+    let pa = corpus::write(dir.path(), &a).unwrap();
+    let pb = corpus::write(dir.path(), &b).unwrap();
+    let mut expected = vec![(pa, a), (pb, b)];
+    expected.sort_by(|x, y| x.0.cmp(&y.0));
+    assert_eq!(corpus::read_all(dir.path()), expected);
+}
+
+#[test]
+fn writing_the_same_case_twice_gives_one_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = sample(corpus::Kind::Pipeline, json!({"id": "parser", "conf": {}}));
+    let first = corpus::write(dir.path(), &c).unwrap();
+    let second = corpus::write(dir.path(), &c).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(corpus::read_all(dir.path()).len(), 1);
+}
+
+#[test]
+fn file_name_is_function_id_and_hash() {
+    let hex8 = |name: &str, stem: &str| {
+        let hash = name
+            .strip_prefix(&format!("{stem}-"))
+            .and_then(|r| r.strip_suffix(".yml"))
+            .unwrap_or_else(|| panic!("{name}"));
+        assert_eq!(hash.len(), 8, "{name}");
+        assert!(hash.chars().all(|c| c.is_ascii_hexdigit()), "{name}");
+    };
+    let p = sample(corpus::Kind::Pipeline, json!({"id": "parser", "conf": {}}));
+    hex8(&corpus::file_name(&p), "parser");
+    let r = sample(corpus::Kind::Routes, json!({"id": "default", "routes": []}));
+    hex8(&corpus::file_name(&r), "routes");
+    let other = sample(
+        corpus::Kind::Pipeline,
+        json!({"id": "parser", "conf": {"x": 1}}),
+    );
+    assert_ne!(corpus::file_name(&p), corpus::file_name(&other));
 }
