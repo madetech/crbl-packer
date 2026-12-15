@@ -41,6 +41,11 @@ pub const KNOWN_GOOD_STRINGS: &[(&str, &str, &str)] = &[
     ("redis", "/conf/commands/*/command", "get"),
     // A JS expression that gives a Redis URL: "Redis URL must be in the correct format".
     ("redis", "/conf/url", "'redis://localhost:6379'"),
+    // An IP address: "DNS overrides contain one or more invalid IP addresses!"
+    ("dns_lookup", "/conf/dnsServers/*", "127.0.0.1"),
+    // Delimiters: "Pair and Key-Value delimiters should not have common characters."
+    ("serialize", "/conf/pairDelimiter", " "),
+    ("serialize", "/conf/keyValueDelimiter", "="),
     // A ruleset of Cribl's built-in library (`sds-rulesets.yml`): "Invalid ruleset reference: a".
     (
         "sensitive_data_scanner",

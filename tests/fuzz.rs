@@ -73,6 +73,11 @@ const ENVIRONMENT_DEPENDENT: &[(&str, &str, &str)] = &[
     ),
     ("redis", "names a Cribl secret", "Unknown secret"),
     (
+        "redis",
+        "reads a TLS key or certificate file on Cribl's host",
+        "ENOENT: no such file or directory, open '",
+    ),
+    (
         "snmp_trap_serialize",
         "names a Cribl secret",
         "Unknown secret",
@@ -214,6 +219,8 @@ impl Run {
         let Verdict::Rejected(reason) = verdict else {
             if was_warned {
                 t.extra_warnings += 1;
+                // Printed so that a false positive of the check can be found and fixed.
+                println!("extra warning: {id}: {mutation}: {case}");
             }
             return;
         };
