@@ -1,6 +1,6 @@
 # Schema fuzz suite: design
 
-Status: draft, builder-checked
+Status: approved (2026-12-15)
 
 ## Intent
 
