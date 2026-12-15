@@ -453,7 +453,7 @@ fn resolve(r: &str) -> &'static Value {
 
 /// Whether `text` matches the schema pattern `p`; `None` if the pattern is not supported.
 /// Like ECMAScript, a pattern matches anywhere unless it is anchored.
-fn pattern_matches(p: &str, text: &str) -> Option<bool> {
+pub fn pattern_matches(p: &str, text: &str) -> Option<bool> {
     if let Some((_, f)) = HAND_CODED_PATTERNS.iter().find(|(q, _)| *q == p) {
         return Some(f(text));
     }
