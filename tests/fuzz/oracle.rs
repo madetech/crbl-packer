@@ -81,12 +81,19 @@ pub fn route_verdict(p: &Preview) -> Verdict {
 }
 
 /// The reason of the table entry for function `id` whose error text is in `reason`, if any.
-/// An entry excuses a rejection only when both the id and the text match.
+/// An entry excuses a rejection only when both the id and the text match. An entry with empty
+/// text would excuse every rejection of its function, so it is refused.
 pub fn excused<'a>(
     table: &'a [(&'a str, &'a str, &'a str)],
     id: &str,
     reason: &str,
 ) -> Option<&'a str> {
+    for (entry, _, text) in table {
+        assert!(
+            !text.trim().is_empty(),
+            "ENVIRONMENT_DEPENDENT entry {entry} has no error text"
+        );
+    }
     table
         .iter()
         .find(|(entry, _, text)| *entry == id && reason.contains(text))

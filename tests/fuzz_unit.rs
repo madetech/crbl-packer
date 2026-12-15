@@ -540,3 +540,10 @@ fn environment_entry_needs_matching_error_text() {
     );
     assert_eq!(oracle::excused(&table, "eval", "ENOENT"), None);
 }
+
+#[test]
+#[should_panic(expected = "has no error text")]
+fn an_environment_entry_without_error_text_is_refused() {
+    let table = [("lookup", "needs a lookup file", "")];
+    oracle::excused(&table, "lookup", "anything at all");
+}

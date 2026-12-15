@@ -43,8 +43,41 @@ const BATCH_SIZE: usize = 100;
 const BASELINES_PER_FUNCTION: usize = 2;
 
 /// Rejections that depend on the Cribl environment, not on the schema: (function id, why,
-/// error text). A rejection is excused only if the id and the text both match.
-const ENVIRONMENT_DEPENDENT: &[(&str, &str, &str)] = &[];
+/// error text). A rejection is excused only if the id and the text both match. Each text names
+/// the missing thing; each was seen on Cribl 4.21 with a function the check accepts.
+const ENVIRONMENT_DEPENDENT: &[(&str, &str, &str)] = &[
+    (
+        "geoip",
+        "needs a MaxMind database file in Cribl's lookups directory",
+        "ENOENT: no such file or directory, open '/opt/cribl/data/lookups/",
+    ),
+    (
+        "lake_export",
+        "needs a Cribl Lake dataset",
+        "Couldn't export results to lake dataset",
+    ),
+    (
+        "search_engine_export",
+        "needs a Cribl Search engine dataset",
+        "is not a search engine dataset",
+    ),
+    (
+        "metrics_export",
+        "needs Cribl's customer-metrics feature flag",
+        "requires the customer-metrics feature flag",
+    ),
+    (
+        "local_search_ruleset_runner",
+        "dataset rulesets need Cribl's local search datasets",
+        "Catch-all dataset main not found in list of local search datasets",
+    ),
+    ("redis", "names a Cribl secret", "Unknown secret"),
+    (
+        "snmp_trap_serialize",
+        "names a Cribl secret",
+        "Unknown secret",
+    ),
+];
 
 fn env_number(name: &str, default: u64) -> u64 {
     match std::env::var(name) {
