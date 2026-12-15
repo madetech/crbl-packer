@@ -30,6 +30,40 @@ checked on 2026-12-15 has `info.version: 4.21.0-5bbb9984`, the same build as `te
   has no `value`; Cribl stores them as written. A route without `name` or `final` loads as
   `name: ""`, `final: true`. `crbl-packer` checks built packs against these schemas
   (`schema/cribl.json`, `src/schema.rs`) and reports `schema-mismatch` warnings.
+- The function loader is stricter than these schemas. When a pipeline loads (preview or a route),
+  Cribl runs each function's `init`, and a failure logs `failed to load function` on channel
+  `pipe:<pipeline>`; the function does nothing. Each function's code and an on-box schema are under
+  `/opt/cribl/default/cribl/functions/<id>/` in the image (`index.js`, `conf.schema.json`); the
+  on-box `default` values are for the UI only, the loader does not fill them in. Observed on 4.21.0
+  (schema fuzz, `tests/fuzz.rs`, and preview probes, 2026-12-15); `src/schema.rs` adds each as an
+  overlay to the API schemas:
+  - Keys the loader needs (`REQUIRED_AT_RUNTIME`): Flatten `fields`, Lookup `inFields`, Windows SID
+    Lookup `fields`, Code `code` (also non-empty), OTLP Traces `otlpVersion`, Regex Filter `regex`,
+    Store `destination`, Send `sendUrlTemplate` and `mode`, Join `stageId`, Local Search Ruleset
+    Runner `rulesetType`, CEF `header`, Redis `rootNodes` for `cluster` and `sentinel`.
+  - Lists that must not be empty (`NON_EMPTY_AT_RUNTIME`): Handlebars `templates`.
+  - Narrower values (`ALLOWED_AT_RUNTIME`): Store `type` only `lookup`; Send `mode` only `metrics`
+    (`sender` sends to a Cribl Search job and fails with "reading 'createDestination'").
+  - Rules over several keys (`RULES_AT_RUNTIME`): CEF `header` has exactly the seven CEF header
+    names (repeats load); Auto Timestamp needs `defaultTimezone` (any string) when `timestamps` has
+    items; DNS Lookup needs a non-empty `dnsLookupFields` or `reverseLookupFields`; Serialize types
+    `csv`, `elff` and `clf` need a non-empty `fields`; Local Search Ruleset Runner needs `rulesetId`
+    or `ruleset`; Multi-value Expand `targetNames`, when set, has as many items as `sourceFields`.
+  - `join`, `union` and `window` (`SEARCH_ONLY_FUNCTIONS`) never load in Stream: `join` and `union`
+    fail with "Cannot read properties of undefined (reading 'getRepo')" with every key set, and
+    `window` with "window is not defined", or for a real window function name ("prev",
+    "row_number") "multiple window function declarations with same name". Seen in preview and in a
+    pack routed by the worker.
+  - Some functions fail for reasons outside the pack (`ENVIRONMENT_DEPENDENT` in `tests/fuzz.rs`):
+    GeoIP needs a MaxMind file in `/opt/cribl/data/lookups/` (ENOENT); Lake Export needs a Cribl
+    Lake dataset; Search Engine Export a search engine dataset; Metrics Export the
+    `customer-metrics` feature flag; Local Search Ruleset Runner with `rulesetType: dataset` the
+    local search dataset `main`; Redis and SNMP Trap Serialize fail with "Unknown secret" for a
+    secret that does not exist.
+  - Small languages are not checked: aggregation expressions (`count()`; Eventstats needs
+    `count().as(c)`), relative times (`-1h`), Regex Extract regexes in `/.../` form, Redis command
+    names and URLs, Aggregate Metrics `prefix` (a field path), and Cribl Guard ruleset names
+    (`Default` and the others in `/opt/cribl/default/cribl/sds-rulesets.yml`).
 
 Cribl's docs say about the container only that a `.crbl` is a tarball of regular files and
 directories (no symlinks), that the pack id is `package.json` `name`, and that a pack in Git is an

@@ -178,8 +178,14 @@ value of the wrong type.
   not `filter: true`, and `value: "1"`, not `value: 1`.
 - `crbl-packer` does not check functions that the pack defines in `default/functions/`.
 - A route can leave out `name` and `final`. Cribl sets them when it loads the pack.
+- The check also finds settings that stop Cribl 4.21 from loading a function, when the schema
+  allows them. Examples: a Flatten without `fields`, a Lookup without `inFields`, and a Store with a
+  `type` that is not `lookup`. `docs/cribl-format-notes.md` section 0 gives the full list.
+- Cribl Stream cannot load the functions `join`, `union` and `window`. Only Cribl Search uses them.
+  The check shows a warning for each of them.
 - The check does not look at expressions (JavaScript). It does not look at the syntax of small
-  languages: regex, grok, Handlebars, time formats, timezones and delimiters.
+  languages: regex, grok, Handlebars, aggregation expressions, time formats, timezones and
+  delimiters.
 
 The name in the `package.json` of a pack must be the same as its directory name. If it is not the
 same, `build` shows the warning `pack-name-mismatch`. Cribl identifies an imported pack by this name.
@@ -376,7 +382,9 @@ A miss is a case that Cribl rejects and the schema check does not warn about. A 
 To fix a miss, change the check in `src/schema.rs`. A case that Cribl accepts and the check warns
 about is not a miss. The run only counts it. If Cribl rejects a case because of its environment
 (for example, a missing file) and not because of the schema, add the case to
-`ENVIRONMENT_DEPENDENT` in `tests/fuzz.rs`.
+`ENVIRONMENT_DEPENDENT` in `tests/fuzz.rs`. Give the error text that names the missing thing.
+If Cribl rejects a value in a small language (for example, a regex), add a value that Cribl
+accepts to `KNOWN_GOOD_STRINGS` in `tests/fuzz/gen.rs`.
 
 Each miss writes a file `tests/fixtures/fuzz/<function id or routes>-<hash>.yml`. Commit the
 file with the fix of the check. Plain `cargo test` (no Docker) builds each file and makes sure that
