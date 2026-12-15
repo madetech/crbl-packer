@@ -59,3 +59,4 @@ jobs:
       - name: Pull pinned Cribl image
         run: docker pull "$(tr -d '[:space:]' < tests/e2e/CRIBL_IMAGE)"
       - run: cargo test --features e2e --test e2e -- --nocapture
+      - run: cargo test --features e2e --test fuzz -- --nocapture

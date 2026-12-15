@@ -142,6 +142,30 @@ impl Schema {
     /// `raw` resolved, with a branch chosen for every `oneOf`; also the keys the chosen branches
     /// are told apart by, which must be set.
     fn effective(&self, raw: &Value, rng: &mut Rng) -> (Map<String, Value>, Vec<String>) {
+        // A branch can fix an `enum` that a sibling constraint leaves no member of (for example
+        // `event_breaker` timestamp types); choose again until some member is left.
+        let mut attempt = self.choose_branches(raw, rng);
+        for _ in 0..100 {
+            if !self.leaves_no_member(&attempt.0) {
+                break;
+            }
+            attempt = self.choose_branches(raw, rng);
+        }
+        attempt
+    }
+
+    /// True when `schema`, or a property of it, has an `enum` with no member left.
+    fn leaves_no_member(&self, schema: &Map<String, Value>) -> bool {
+        let empty =
+            |m: &Map<String, Value>| matches!(m.get("enum"), Some(Value::Array(a)) if a.is_empty());
+        empty(schema)
+            || schema
+                .get("properties")
+                .and_then(Value::as_object)
+                .is_some_and(|props| props.values().any(|p| empty(&self.resolve(p))))
+    }
+
+    fn choose_branches(&self, raw: &Value, rng: &mut Rng) -> (Map<String, Value>, Vec<String>) {
         let mut out = self.resolve(raw);
         let mut forced = Vec::new();
         while let Some(Value::Array(lists)) = out.get_mut("oneOfs") {

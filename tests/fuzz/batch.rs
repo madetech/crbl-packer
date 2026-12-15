@@ -49,7 +49,9 @@ fn base_tree(pack_id: &str, routes: &Value) -> PackTree {
     let mut tree = PackTree::new();
     tree.insert(
         "package.json",
-        yaml(&json!({"name": pack_id, "version": "0.0.1"})),
+        json!({"name": pack_id, "version": "0.0.1"})
+            .to_string()
+            .into_bytes(),
     );
     tree.insert(
         "default/pipelines/fz_target/conf.yml",

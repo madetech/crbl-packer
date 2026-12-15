@@ -1,8 +1,11 @@
 //! Decides from a preview response which cases Cribl rejected.
 #![allow(dead_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use crbl_packer::diag::{Code, Diagnostics};
+use crbl_packer::schema::check_tree;
+use crbl_packer::tree::PackTree;
 use serde_json::Value;
 
 pub struct Preview {
@@ -75,4 +78,29 @@ pub fn route_verdict(p: &Preview) -> Verdict {
             Verdict::Rejected(reason)
         }
     }
+}
+
+/// The reason of the table entry for function `id` whose error text is in `reason`, if any.
+/// An entry excuses a rejection only when both the id and the text match.
+pub fn excused<'a>(
+    table: &'a [(&'a str, &'a str, &'a str)],
+    id: &str,
+    reason: &str,
+) -> Option<&'a str> {
+    table
+        .iter()
+        .find(|(entry, _, text)| *entry == id && reason.contains(text))
+        .map(|(_, why, _)| *why)
+}
+
+/// The files of `tree` that have a `schema-mismatch` warning.
+pub fn warned(tree: &PackTree) -> BTreeSet<String> {
+    let mut diags = Diagnostics::default();
+    check_tree(tree, &mut diags);
+    diags
+        .items
+        .iter()
+        .filter(|d| d.code == Code::SchemaMismatch)
+        .filter_map(|d| d.file.clone())
+        .collect()
 }

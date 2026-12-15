@@ -465,3 +465,17 @@ fn a_route_table_error_rejects_the_route_case() {
     let clean = oracle::parse_preview(&body(&["fz_target"], &[]));
     assert_eq!(oracle::route_verdict(&clean), oracle::Verdict::Accepted);
 }
+
+#[test]
+fn environment_entry_needs_matching_error_text() {
+    let table = [("lookup", "needs a lookup file", "ENOENT")];
+    assert_eq!(
+        oracle::excused(&table, "lookup", "failed: ENOENT: no such file"),
+        Some("needs a lookup file")
+    );
+    assert_eq!(
+        oracle::excused(&table, "lookup", "Cannot read properties"),
+        None
+    );
+    assert_eq!(oracle::excused(&table, "eval", "ENOENT"), None);
+}

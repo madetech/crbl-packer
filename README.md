@@ -178,6 +178,8 @@ value of the wrong type.
   not `filter: true`, and `value: "1"`, not `value: 1`.
 - `crbl-packer` does not check functions that the pack defines in `default/functions/`.
 - A route can leave out `name` and `final`. Cribl sets them when it loads the pack.
+- The check does not look at expressions (JavaScript). It does not look at the syntax of small
+  languages: regex, grok, Handlebars, time formats, timezones and delimiters.
 
 The name in the `package.json` of a pack must be the same as its directory name. If it is not the
 same, `build` shows the warning `pack-name-mismatch`. Cribl identifies an imported pack by this name.
@@ -343,6 +345,7 @@ A diagnostic has this format: `error[code] file: message` or `warning[code] file
 cargo test                                     # unit, build, CLI and golden tests (no Docker)
 UPDATE_GOLDEN=1 cargo test --test golden       # write the golden outputs again, then examine the diff
 cargo test --features e2e --test e2e -- --nocapture   # end-to-end tests with a real Cribl (needs Docker)
+cargo test --features e2e --test fuzz -- --nocapture  # schema fuzz against a real Cribl (needs Docker)
 cargo clippy --all-targets --all-features -- -D warnings
 cargo fmt --check
 ```
@@ -357,6 +360,27 @@ The `package.json` name of a case must be the same as its directory name.
   `e2e/input.ndjson` through it. It compares the output with `e2e/expected.ndjson`.
 - The test makes sure that each Chain case and its `@include` case give the same output.
 - The test imports each other case to make sure that Cribl accepts it.
+
+**Schema fuzz** (`tests/fuzz.rs`) finds cases that the schema check lets through but Cribl
+rejects. The test makes pipeline functions and route tables from `schema/cribl.json`. It changes
+some of them so that they do not match the schema. It imports them into the Cribl image in
+`tests/e2e/CRIBL_IMAGE` and asks Cribl to load them. Docker must run.
+
+- `CRBL_FUZZ_SEED`: the seed, in decimal or in hex with a `0x` prefix. Default: `0x5eed_c0de`.
+- `CRBL_FUZZ_CASES`: the number of pipeline cases. Default: `600`.
+- `CRBL_FUZZ_ROUTE_CASES`: the number of route table cases. Default: `30`.
+
+The same seed makes the same cases. A failed run shows the seed.
+
+A miss is a case that Cribl rejects and the schema check does not warn about. A miss fails the run.
+To fix a miss, change the check in `src/schema.rs`. A case that Cribl accepts and the check warns
+about is not a miss. The run only counts it. If Cribl rejects a case because of its environment
+(for example, a missing file) and not because of the schema, add the case to
+`ENVIRONMENT_DEPENDENT` in `tests/fuzz.rs`.
+
+Each miss writes a file `tests/fixtures/fuzz/<function id or routes>-<hash>.yml`. Commit the
+file with the fix of the check. Plain `cargo test` (no Docker) builds each file and makes sure that
+the check warns about it.
 
 `docs/cribl-format-notes.md` records the Cribl format that `crbl-packer` uses.
 
