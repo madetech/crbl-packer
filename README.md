@@ -183,6 +183,8 @@ value of the wrong type.
   `type` that is not `lookup`. `docs/cribl-format-notes.md` section 0 gives the full list.
 - Cribl Stream cannot load the functions `join`, `union` and `window`. Only Cribl Search uses them.
   The check shows a warning for each of them.
+- Cribl does not load a function with `disabled: true`. Thus, the check does not look for
+  load problems in a disabled function. It still compares the function with the schema.
 - The check does not look at expressions (JavaScript). It does not look at the syntax of small
   languages: regex, grok, Handlebars, aggregation expressions, time formats, timezones and
   delimiters.

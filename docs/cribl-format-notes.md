@@ -38,28 +38,44 @@ checked on 2026-12-15 has `info.version: 4.21.0-5bbb9984`, the same build as `te
   (schema fuzz, `tests/fuzz.rs`, and preview probes, 2026-12-15); `src/schema.rs` adds each as an
   overlay to the API schemas:
   - Keys the loader needs (`REQUIRED_AT_RUNTIME`): Flatten `fields`, Lookup `inFields`, Windows SID
-    Lookup `fields`, Code `code` (also non-empty), OTLP Traces `otlpVersion`, Regex Filter `regex`,
-    Store `destination`, Send `sendUrlTemplate` and `mode`, Join `stageId`, Local Search Ruleset
-    Runner `rulesetType`, CEF `header`, Redis `rootNodes` for `cluster` and `sentinel`.
-  - Lists that must not be empty (`NON_EMPTY_AT_RUNTIME`): Handlebars `templates`.
-  - Narrower values (`ALLOWED_AT_RUNTIME`): Store `type` only `lookup`; Send `mode` only `metrics`
-    (`sender` sends to a Cribl Search job and fails with "reading 'createDestination'").
+    Lookup `fields`, Code `code`, OTLP Traces `otlpVersion`, Regex Filter `regex`, Store
+    `destination`, Send `sendUrlTemplate` and `mode`, Join `stageId`, Local Search Ruleset Runner
+    `rulesetType`, CEF `header`, Redis `rootNodes` for `deploymentType` `cluster` and `sentinel`.
+  - Values the loader refuses as empty (`NON_EMPTY_AT_RUNTIME`): Handlebars `templates` (no
+    items); Regex Filter `regex`, Store `destination` and Send `sendUrlTemplate` (`""`; `" "`
+    loads); Code `code` (`""` or only white space: the loader trims it with JavaScript's
+    `String.trim`, so U+00A0, U+3000 and U+FEFF count as white space).
+  - Narrower values (`ALLOWED_AT_RUNTIME`): Store `type` only `lookup`; Store `compress` only
+    `true`, `false` or `auto` (strings); Send `mode` only `metrics` (`sender` sends to a Cribl
+    Search job and fails with "reading 'createDestination'").
   - Rules over several keys (`RULES_AT_RUNTIME`): CEF `header` has exactly the seven CEF header
     names (repeats load); Auto Timestamp needs `defaultTimezone` (any string) when `timestamps` has
     items; DNS Lookup needs a non-empty `dnsLookupFields` or `reverseLookupFields`; Serialize types
     `csv`, `elff` and `clf` need a non-empty `fields`; Local Search Ruleset Runner needs `rulesetId`
-    or `ruleset`; Multi-value Expand `targetNames`, when set, has as many items as `sourceFields`.
+    or `ruleset`; Send must not have `tee: true` (with `tee`, `metrics` runs as `sender`).
+  - Lists of the same length (`SAME_LENGTH_AT_RUNTIME`): Multi-value Expand `targetNames`, when
+    set, has as many items as `sourceFields`.
+  - A number at most another (`AT_MOST_AT_RUNTIME`): Sort `topN` is not more than `maxEvents`
+    when `maxEvents` is at least 1 and less than 10000. The loader ignores `maxEvents: 0`, and when
+    `topN` and `maxEvents` are both 10000 or more it sets `topN` to 10000 (Cribl's
+    `DEFAULT_SORT_MAX_EVENTS_IN_MEMORY`, seen in its log "applying implicit topN to sort").
   - `join`, `union` and `window` (`SEARCH_ONLY_FUNCTIONS`) never load in Stream: `join` and `union`
     fail with "Cannot read properties of undefined (reading 'getRepo')" with every key set, and
     `window` with "window is not defined", or for a real window function name ("prev",
     "row_number") "multiple window function declarations with same name". Seen in preview and in a
     pack routed by the worker.
+  - The loader does not load a function with `disabled: true`: a disabled Lookup without
+    `inFields`, Flatten without `fields`, Code with empty `code`, Send without `mode`, Sort with
+    `topN` more than `maxEvents`, `join` and `window` gave no load error. So none of the above
+    applies to a disabled function; the API schema does. A function in a group with
+    `disabled: true` is still loaded (a Lookup without `inFields` there failed).
   - Some functions fail for reasons outside the pack (`ENVIRONMENT_DEPENDENT` in `tests/fuzz.rs`):
     GeoIP needs a MaxMind file in `/opt/cribl/data/lookups/` (ENOENT); Lake Export needs a Cribl
     Lake dataset; Search Engine Export a search engine dataset; Metrics Export the
     `customer-metrics` feature flag; Local Search Ruleset Runner with `rulesetType: dataset` the
     local search dataset `main`; Redis and SNMP Trap Serialize fail with "Unknown secret" for a
-    secret that does not exist.
+    secret that does not exist; Redis with TLS reads its key and certificate files on Cribl's host
+    (ENOENT for a file that does not exist).
   - Small languages are not checked: aggregation expressions (`count()`; Eventstats needs
     `count().as(c)`), relative times (`-1h`), Regex Extract regexes in `/.../` form, Redis command
     names and URLs, Aggregate Metrics `prefix` (a field path), and Cribl Guard ruleset names
