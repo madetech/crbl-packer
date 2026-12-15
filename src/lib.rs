@@ -10,6 +10,7 @@ pub mod manifest;
 pub mod manifest_edit;
 pub mod realias;
 pub mod resolve;
+pub mod schema;
 pub mod tree;
 pub mod upgrade;
 pub mod vendor;

@@ -28,6 +28,7 @@ pub enum Code {
     DepFetchFailed,
     DepChecksumMismatch,
     PackNameMismatch,
+    SchemaMismatch,
 }
 
 impl Code {
@@ -51,14 +52,16 @@ impl Code {
             Code::DepFetchFailed => "dep-fetch-failed",
             Code::DepChecksumMismatch => "dep-checksum-mismatch",
             Code::PackNameMismatch => "pack-name-mismatch",
+            Code::SchemaMismatch => "schema-mismatch",
         }
     }
 
     pub fn severity(self) -> Severity {
         match self {
-            Code::UnrewrittenName | Code::UnknownDepFile | Code::PackNameMismatch => {
-                Severity::Warning
-            }
+            Code::UnrewrittenName
+            | Code::UnknownDepFile
+            | Code::PackNameMismatch
+            | Code::SchemaMismatch => Severity::Warning,
             _ => Severity::Error,
         }
     }

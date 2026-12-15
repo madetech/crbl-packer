@@ -165,6 +165,20 @@ use one pack, add `--pack <name>`.
 2. Or the pack that contains the current directory.
 3. Or the only pack in the workspace.
 
+**Schema check**
+
+`build` and `check` compare each pipeline and the route table of the built pack with the schema of
+Cribl 4.21.0 (`schema/cribl.json`). If a file does not match, they show the warning
+`schema-mismatch`. Examples: an unknown function id, an unknown key, a missing required key or a
+value of the wrong type.
+
+- Cribl imports a pack that does not match. But its API and Terraform provider may not accept the
+  same configuration. Thus, the check is a warning. To stop the build, use `--deny-warnings`.
+- Put quotes around a value that Cribl keeps as a string. For example, write `filter: "true"`,
+  not `filter: true`, and `value: "1"`, not `value: 1`.
+- `crbl-packer` does not check functions that the pack defines in `default/functions/`.
+- A route can leave out `name` and `final`. Cribl sets them when it loads the pack.
+
 The name in the `package.json` of a pack must be the same as its directory name. If it is not the
 same, `build` shows the warning `pack-name-mismatch`. Cribl identifies an imported pack by this name.
 
@@ -321,6 +335,7 @@ A diagnostic has this format: `error[code] file: message` or `warning[code] file
 | `unrewritten-name` | warning | A name from a dependency is in a string that `crbl-packer` did not change. |
 | `unknown-dep-file` | warning | `crbl-packer` did not copy a dependency file of an unknown type. |
 | `pack-name-mismatch` | warning | The name in `package.json` is not the same as the pack directory name. |
+| `schema-mismatch` | warning | A pipeline or the route table does not match the Cribl schema. |
 
 ## Development
 
@@ -344,6 +359,16 @@ The `package.json` name of a case must be the same as its directory name.
 - The test imports each other case to make sure that Cribl accepts it.
 
 `docs/cribl-format-notes.md` records the Cribl format that `crbl-packer` uses.
+
+**Cribl schema.** `schema/cribl.json` must be for the same Cribl version as
+`tests/e2e/CRIBL_IMAGE`. A test makes sure of this. When you change the image, do these steps:
+
+1. Get `upstream-openapi.yml` from
+   [criblio/terraform-provider-criblio](https://github.com/criblio/terraform-provider-criblio).
+   Use the commit whose `info.version` is the new Cribl version.
+2. Do this command:
+   `cargo run --example extract_cribl_schema -- upstream-openapi.yml > schema/cribl.json`
+3. Do `cargo test`, then examine the diff of `schema/cribl.json`.
 
 **Releases.** Each push to `main` publishes a pre-release, `v<MAJOR>.<MINOR>.<PATCH>-beta-<commit>`.
 A `v*` tag publishes a full release.

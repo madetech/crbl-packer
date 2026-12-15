@@ -25,6 +25,11 @@ checked on 2026-12-15 has `info.version: 4.21.0-5bbb9984`, the same build as `te
 - These are API schemas. No Cribl document says that the files in a pack have the same shape,
   and nothing defines the `.crbl` archive, the directory layout or the `package.json` fields.
   The sections below remain the only source for those.
+- The importer does not apply these schemas. Observed on 4.21.0: a pack imports with no warning
+  and runs when a function has no `conf`, a Chain has no `conf.processor`, or an Eval `add` entry
+  has no `value`; Cribl stores them as written. A route without `name` or `final` loads as
+  `name: ""`, `final: true`. `crbl-packer` checks built packs against these schemas
+  (`schema/cribl.json`, `src/schema.rs`) and reports `schema-mismatch` warnings.
 
 Cribl's docs say about the container only that a `.crbl` is a tarball of regular files and
 directories (no symlinks), that the pack id is `package.json` `name`, and that a pack in Git is an

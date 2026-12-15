@@ -45,7 +45,11 @@ pub fn build_pack_with(src: &Path, opts: &BuildOptions) -> BuildResult {
         opts,
         agent: OnceCell::new(),
     };
-    build_inner(src, &mut Vec::new(), &ctx)
+    let mut result = build_inner(src, &mut Vec::new(), &ctx);
+    if !result.diags.has_errors() {
+        crate::schema::check_tree(&result.tree, &mut result.diags);
+    }
+    result
 }
 
 struct Ctx<'a> {
