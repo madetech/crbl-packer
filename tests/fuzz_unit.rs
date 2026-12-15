@@ -463,6 +463,38 @@ fn route_pack_and_valid_route_table_pass_the_check() {
 }
 
 #[test]
+fn mutations_never_change_a_route_filter() {
+    // The route filter stays valid JavaScript, so Cribl's verdict is about the mutated key.
+    let s = Schema::load();
+    let mut mutated = 0;
+    for seed in 0..40 {
+        let g = batch::valid_route_table(&s, &mut Rng::new(seed));
+        for m in Mutation::ALL {
+            let Some((v, what)) = mutate(&g, m, &mut Rng::new(seed)) else {
+                continue;
+            };
+            mutated += 1;
+            for n in 0..2 {
+                // A mutation may replace a whole route (or the list) with another type.
+                if !v
+                    .pointer(&format!("/routes/{n}"))
+                    .is_some_and(Value::is_object)
+                {
+                    continue;
+                }
+                let pointer = format!("/routes/{n}/filter");
+                assert_eq!(
+                    v.pointer(&pointer),
+                    g.value.pointer(&pointer),
+                    "seed {seed} {m:?}: {what}"
+                );
+            }
+        }
+    }
+    assert!(mutated > 0);
+}
+
+#[test]
 fn events_put_the_control_first() {
     let events = batch::events(&batch::pipeline_names(&two_cases()));
     assert_eq!(events.len(), 3);

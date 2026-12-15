@@ -553,16 +553,28 @@ fn allows_null(schema: &Value) -> bool {
     matches!(&schema["type"], Value::Array(ts) if ts.contains(&json!("null")))
 }
 
+/// Whether `pointer` is a route's `filter`: `/filter` in a route, `/routes/<n>/filter` in a
+/// route table.
+fn is_route_filter(pointer: &str) -> bool {
+    match pointer.strip_suffix("/filter") {
+        Some("") => true,
+        Some(route) => route
+            .strip_prefix("/routes/")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())),
+        None => false,
+    }
+}
+
 /// `g.value` with one change of kind `m` at a random place that allows it, and what was done.
-/// `None` if no place allows it. In a route (a value without a function `id`) the `filter` is
-/// never touched, so it stays valid JavaScript.
+/// `None` if no place allows it. In a route or route table (a value without a function `id`) a
+/// route's `filter` is never touched, so it stays valid JavaScript.
 pub fn mutate(g: &Generated, m: Mutation, rng: &mut Rng) -> Option<(Value, String)> {
     let route = !is_function(g);
     let function = g.value["id"].as_str().unwrap_or_default();
     let sites: Vec<&Site> = g
         .sites
         .iter()
-        .filter(|s| !(route && s.pointer == "/filter"))
+        .filter(|s| !(route && is_route_filter(&s.pointer)))
         .collect();
     // Only `OutsideEnum` and `BreakPattern` edit string text; they leave known-good text alone.
     let text_sites: Vec<&Site> = sites
@@ -586,7 +598,7 @@ pub fn mutate(g: &Generated, m: Mutation, rng: &mut Rng) -> Option<(Value, Strin
                     .filter_map(Value::as_str)
                 {
                     let full = format!("{}/{}", s.pointer, escape(k));
-                    if obj.contains_key(k) && !(route && full == "/filter") {
+                    if obj.contains_key(k) && !(route && is_route_filter(&full)) {
                         options.push(full);
                     }
                 }
